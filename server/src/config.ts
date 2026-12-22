@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,10 +17,18 @@ export interface Config {
 export function loadConfig(): Config {
   const envFile = resolve(repoRoot, ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
+  return readConfig(process.env);
+}
 
-  const demo = process.env.DEMO === "1";
+/** `NAME_FILE` (e.g. an agenix or systemd credential path) takes the place of `NAME`. */
+export function readConfig(env: NodeJS.ProcessEnv): Config {
+  const demo = env.DEMO === "1";
   const required = (name: string): string => {
-    const value = process.env[name];
+    const file = env[`${name}_FILE`];
+    if (file && env[name]) {
+      throw new Error(`Set only one of ${name} and ${name}_FILE.`);
+    }
+    const value = file ? readFileSync(file, "utf8").trim() : env[name];
     if (demo) return value ?? "";
     if (!value) {
       throw new Error(`${name} is not set. See docs/setup.md.`);
@@ -31,13 +39,10 @@ export function loadConfig(): Config {
   return {
     clientId: required("GOOGLE_CLIENT_ID"),
     clientSecret: required("GOOGLE_CLIENT_SECRET"),
-    port: Number(process.env.PORT ?? 8787),
-    appOrigin: (process.env.APP_ORIGIN ?? "http://localhost:5173").replace(
-      /\/$/,
-      "",
-    ),
+    port: Number(env.PORT ?? 8787),
+    appOrigin: (env.APP_ORIGIN ?? "http://localhost:5173").replace(/\/$/, ""),
     dataDir: resolve(
-      process.env.DATA_DIR ?? resolve(repoRoot, demo ? "data/demo" : "data"),
+      env.DATA_DIR ?? resolve(repoRoot, demo ? "data/demo" : "data"),
     ),
     webDist: resolve(repoRoot, "web/dist"),
     demo,
