@@ -10,6 +10,7 @@ The app talks to Gmail through your own OAuth client. One-time setup:
 4. **Google Auth Platform → Audience**: user type **External**, then **Publish app** so the status is **In production**.
    - Do not leave it in Testing: for External apps in Testing, refresh tokens expire after 7 days and you would have to log in weekly.
    - You do not need Google's verification for personal use. You will see a "Google hasn't verified this app" screen when you log in; click **Advanced → Go to (app name)**.
+   - **Internal** is not an option for a personal gmail.com account: it requires the Cloud project to belong to a Google Workspace organization and only admits that organization's users. If your mailbox is a Workspace account, pick Internal instead; it needs no publishing, has no 7-day token expiry and shows no unverified-app screen.
 5. **Google Auth Platform → Data access**: add the scope `https://www.googleapis.com/auth/gmail.modify`.
 6. **Google Auth Platform → Clients → Create client**: type **Web application**, with these authorized redirect URIs:
    - `http://localhost:5173/auth/callback` (dev, through the Vite proxy)
