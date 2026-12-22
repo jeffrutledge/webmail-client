@@ -4,13 +4,23 @@ import { relative } from "node:path";
 import { createApp } from "./app.js";
 import { createOAuthClient } from "./auth.js";
 import { loadConfig } from "./config.js";
+import { DemoGmail, demoOAuth } from "./demo.js";
 import { Gmail } from "./gmail.js";
 import { Store } from "./store.js";
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
-const oauth = await createOAuthClient(config, store);
-const app = createApp({ config, store, oauth, gmail: new Gmail(oauth) });
+const app = config.demo
+  ? createApp({
+      config,
+      store,
+      oauth: demoOAuth(config.appOrigin),
+      gmail: new DemoGmail(),
+    })
+  : await (async () => {
+      const oauth = await createOAuthClient(config, store);
+      return createApp({ config, store, oauth, gmail: new Gmail(oauth) });
+    })();
 
 const root = relative(process.cwd(), config.webDist);
 app.use("/*", serveStatic({ root }));
@@ -19,6 +29,7 @@ app.get("/*", serveStatic({ root, path: "index.html" }));
 serve(
   { fetch: app.fetch, port: config.port, hostname: "127.0.0.1" },
   (info) => {
-    console.log(`server listening on http://127.0.0.1:${info.port}`);
+    const mode = config.demo ? " (demo data)" : "";
+    console.log(`server listening on http://127.0.0.1:${info.port}${mode}`);
   },
 );

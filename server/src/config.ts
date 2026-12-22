@@ -11,14 +11,17 @@ export interface Config {
   appOrigin: string;
   dataDir: string;
   webDist: string;
+  demo: boolean;
 }
 
 export function loadConfig(): Config {
   const envFile = resolve(repoRoot, ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
 
+  const demo = process.env.DEMO === "1";
   const required = (name: string): string => {
     const value = process.env[name];
+    if (demo) return value ?? "";
     if (!value) {
       throw new Error(`${name} is not set. See docs/setup.md.`);
     }
@@ -33,7 +36,10 @@ export function loadConfig(): Config {
       /\/$/,
       "",
     ),
-    dataDir: resolve(process.env.DATA_DIR ?? resolve(repoRoot, "data")),
+    dataDir: resolve(
+      process.env.DATA_DIR ?? resolve(repoRoot, demo ? "data/demo" : "data"),
+    ),
     webDist: resolve(repoRoot, "web/dist"),
+    demo,
   };
 }

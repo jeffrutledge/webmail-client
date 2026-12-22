@@ -1,40 +1,7 @@
+import type { Attachment, MessageView, ThreadSummary } from "./api-types.js";
 import type { GmailMessage, GmailPart, GmailThread } from "./gmail-types.js";
 
-export interface Attachment {
-  filename: string;
-  mimeType: string;
-  size: number;
-  attachmentId: string;
-  contentId?: string;
-}
-
-export interface MessageView {
-  id: string;
-  threadId: string;
-  labelIds: string[];
-  from: string;
-  to: string;
-  cc: string;
-  subject: string;
-  date: string;
-  snippet: string;
-  messageId: string;
-  references: string;
-  html?: string;
-  text?: string;
-  attachments: Attachment[];
-}
-
-export interface ThreadSummary {
-  id: string;
-  subject: string;
-  from: string[];
-  date: string;
-  snippet: string;
-  unread: boolean;
-  messageCount: number;
-  labelIds: string[];
-}
+export type { Attachment, MessageView, ThreadSummary };
 
 export function header(part: GmailPart | undefined, name: string): string {
   const lower = name.toLowerCase();

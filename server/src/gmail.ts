@@ -1,19 +1,10 @@
 import type { OAuth2Client } from "google-auth-library";
+import type { Label, ThreadDetail, ThreadPage } from "./api-types.js";
 import type { GmailLabel, GmailThread } from "./gmail-types.js";
-import {
-  toMessageView,
-  toThreadSummary,
-  type MessageView,
-  type ThreadSummary,
-} from "./mime.js";
+import { toMessageView, toThreadSummary } from "./mime.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const SUMMARY_HEADERS = ["Subject", "From", "To", "Date"];
-
-export interface ThreadPage {
-  threads: ThreadSummary[];
-  nextPageToken?: string;
-}
 
 export interface ListThreadsOptions {
   labelId?: string;
@@ -22,9 +13,9 @@ export interface ListThreadsOptions {
 }
 
 export interface GmailApi {
-  labels(): Promise<GmailLabel[]>;
+  labels(): Promise<Label[]>;
   listThreads(opts: ListThreadsOptions): Promise<ThreadPage>;
-  getThread(id: string): Promise<{ id: string; messages: MessageView[] }>;
+  getThread(id: string): Promise<ThreadDetail>;
 }
 
 async function mapLimit<T, R>(
@@ -62,10 +53,14 @@ export class Gmail implements GmailApi {
 
   async labels() {
     const res = await this.get<{ labels?: GmailLabel[] }>("/labels");
-    return res.labels ?? [];
+    return (res.labels ?? []).map(({ id, name, type }) => ({ id, name, type }));
   }
 
-  async listThreads({ labelId, q, pageToken }: ListThreadsOptions) {
+  async listThreads({
+    labelId,
+    q,
+    pageToken,
+  }: ListThreadsOptions): Promise<ThreadPage> {
     const res = await this.get<{
       threads?: { id: string }[];
       nextPageToken?: string;

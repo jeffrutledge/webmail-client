@@ -11,7 +11,8 @@
     "build": "npm run build -w web && npm run build -w server",
     "start": "npm start -w server",
     "test": "npm test --workspaces",
-    "typecheck": "npm run typecheck --workspaces"
+    "typecheck": "npm run typecheck --workspaces",
+    "dev:demo": "DEMO=1 npm run dev"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"
