@@ -18,11 +18,14 @@ A custom web client for Gmail that behaves like the stock Gmail web UI, with vim
 
 ### Stack decisions
 
-- **Frontend**: TypeScript + Vite.
+- **Layout**: npm workspaces — `web/` (frontend) and `server/` (backend).
+- **Frontend**: TypeScript + Vite + React.
+- **Backend**: TypeScript on Node with Hono. It holds the OAuth refresh token (never sent to the browser), proxies the Gmail API, and serves `web/dist` in production. Binds to localhost only; single user.
 - **Compose editor**: CodeMirror 6 with `@replit/codemirror-vim`.
 - **Fuzzy finder**: the `fzf` npm package (fzf-for-js) — real fzf is a CLI and can't run in the browser.
 - **Drafts**: use the Gmail Drafts API (`users.drafts`) so drafts live in Gmail and show up in the stock client too. Autosave while composing.
-- **Gmail access**: Gmail API with a user-created OAuth client in Google Cloud Console. Backend vs. browser-only token handling is still undecided.
+- **Gmail access**: Gmail API via a user-created OAuth client (web application type) in Google Cloud Console, scope `gmail.modify`. The account is a personal gmail.com account, so the OAuth consent screen must be in **Production** (unverified is fine); in Testing mode refresh tokens expire after 7 days. See `docs/setup.md`.
+- **Security**: the browser authenticates to the backend with an httpOnly `SameSite=Strict` session cookie issued after OAuth; the backend rejects requests whose `Host` isn't localhost (DNS rebinding). Email HTML is rendered in a sandboxed iframe with scripts disabled.
 
 ## Memory
 

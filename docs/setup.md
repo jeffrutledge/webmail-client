@@ -1,0 +1,46 @@
+# Setup
+
+## Google Cloud OAuth client
+
+The app talks to Gmail through your own OAuth client. One-time setup:
+
+1. Create a project at <https://console.cloud.google.com/>.
+2. **APIs & Services → Library**: enable the **Gmail API**.
+3. **Google Auth Platform → Branding**: set an app name and support email.
+4. **Google Auth Platform → Audience**: user type **External**, then **Publish app** so the status is **In production**.
+   - Do not leave it in Testing: for External apps in Testing, refresh tokens expire after 7 days and you would have to log in weekly.
+   - You do not need Google's verification for personal use. You will see a "Google hasn't verified this app" screen when you log in; click **Advanced → Go to (app name)**.
+5. **Google Auth Platform → Data access**: add the scope `https://www.googleapis.com/auth/gmail.modify`.
+6. **Google Auth Platform → Clients → Create client**: type **Web application**, with these authorized redirect URIs:
+   - `http://localhost:5173/auth/callback` (dev, through the Vite proxy)
+   - `http://localhost:8787/auth/callback` (production build served by the backend)
+7. Copy the client ID and secret into `.env` at the repo root (gitignored):
+
+   ```sh
+   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=...
+   ```
+
+## Running
+
+```sh
+npm install
+npm run dev      # backend on :8787, Vite on :5173 — open http://localhost:5173
+```
+
+Production build:
+
+```sh
+npm run build
+APP_ORIGIN=http://localhost:8787 npm start   # open http://localhost:8787
+```
+
+## Environment variables
+
+| Variable               | Default                 | Purpose                                                    |
+| ---------------------- | ----------------------- | ---------------------------------------------------------- |
+| `GOOGLE_CLIENT_ID`     | —                       | OAuth client ID (required)                                 |
+| `GOOGLE_CLIENT_SECRET` | —                       | OAuth client secret (required)                             |
+| `PORT`                 | `8787`                  | Backend port (binds to 127.0.0.1)                          |
+| `APP_ORIGIN`           | `http://localhost:5173` | Origin the browser uses; the OAuth redirect URI is built from it |
+| `DATA_DIR`             | `./data`                | Where the refresh token and sessions are stored (mode 0600) |
