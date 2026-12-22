@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { decodeEntities, displayName, participants } from "./format.ts";
+import {
+  decodeEntities,
+  displayName,
+  emailAddress,
+  participants,
+} from "./format.ts";
 
 test("decodes html entities in snippets", () => {
   expect(decodeEntities("it&#39;s &lt;b&gt; &amp; &#x2713; &bogus;")).toBe(
@@ -17,4 +22,9 @@ test("extracts display names", () => {
 test("summarizes thread participants", () => {
   expect(participants(["A <a@x>"])).toBe("A");
   expect(participants(["A <a@x>", "B <b@x>", "A <a@x>"])).toBe("A, B (3)");
+});
+
+test("extracts lowercase email addresses", () => {
+  expect(emailAddress("Ada <Ada@X.com>")).toBe("ada@x.com");
+  expect(emailAddress(" bob@x.com ")).toBe("bob@x.com");
 });

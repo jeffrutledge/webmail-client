@@ -34,13 +34,13 @@ const REMOTE_HTML = `
   </body></html>`;
 
 test("strips every remote reference when blocked", () => {
-  const { doc, dom, blockedCount } = prepare(REMOTE_HTML);
+  const { doc, dom, remoteCount } = prepare(REMOTE_HTML);
   const withoutCsp = doc.replace(
     /<meta http-equiv="Content-Security-Policy"[^>]*>/,
     "",
   );
   expect(withoutCsp).not.toContain("evil.example");
-  expect(blockedCount).toBeGreaterThanOrEqual(10);
+  expect(remoteCount).toBeGreaterThanOrEqual(10);
 
   expect(dom.getElementById("inline")?.getAttribute("src")).toBe(
     "/api/messages/m/attachments/a/image",
@@ -71,8 +71,8 @@ test("injects a CSP that blocks remote loads", () => {
 });
 
 test("keeps remote content when allowed, but still drops active content", () => {
-  const { dom, blockedCount } = prepare(REMOTE_HTML, true);
-  expect(blockedCount).toBe(0);
+  const { dom, remoteCount } = prepare(REMOTE_HTML, true);
+  expect(remoteCount).toBe(prepare(REMOTE_HTML).remoteCount);
   expect(dom.getElementById("remote")?.getAttribute("src")).toBe(
     "https://evil.example/p.gif",
   );
@@ -88,6 +88,6 @@ test("keeps remote content when allowed, but still drops active content", () => 
   ).toContain("img-src 'self' data: https: http:");
 });
 
-test("plain emails report nothing blocked", () => {
-  expect(prepare("<p>Hello</p>").blockedCount).toBe(0);
+test("plain emails report no remote content", () => {
+  expect(prepare("<p>Hello</p>").remoteCount).toBe(0);
 });

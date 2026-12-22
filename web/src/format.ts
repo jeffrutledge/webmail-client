@@ -26,6 +26,11 @@ export function displayName(address: string): string {
   return address.trim();
 }
 
+export function emailAddress(address: string): string {
+  const m = /<([^>]+)>/.exec(address);
+  return (m ? m[1]! : address).trim().toLowerCase();
+}
+
 export function participants(froms: string[]): string {
   const names = [...new Set(froms.map(displayName))];
   const label = names.join(", ");

@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, AuthError } from "./api.ts";
+import { prepareEmail, textToHtml } from "./emailHtml.ts";
 import {
   decodeEntities,
   displayName,
+  emailAddress,
   formatDate,
   formatFullDate,
   participants,
 } from "./format.ts";
 import { eventToKey, KeySequencer } from "./keymap.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
-import type { Label, ThreadDetail, ThreadSummary } from "./types.ts";
+import { loadTrustedSenders, saveTrustedSenders } from "./trustedSenders.ts";
+import type {
+  Label,
+  MessageView,
+  ThreadDetail,
+  ThreadSummary,
+} from "./types.ts";
 
 type Pane = 0 | 1 | 2;
 
@@ -27,8 +35,30 @@ const HELP: [string, string][] = [
   ["n / p", "Next / previous message in the thread"],
   ["gg / G", "First / last"],
   ["Ctrl-d / Ctrl-u", "Half page down / up"],
+  ["\\i", "Show images in this message"],
+  ["\\I", "Always / no longer show images from this sender"],
   ["?", "Toggle this help"],
 ];
+
+function renderMessage(message: MessageView, allowRemote: boolean) {
+  const inline = new Map(
+    message.attachments.flatMap((a) =>
+      a.contentId ? [[a.contentId, a.attachmentId] as const] : [],
+    ),
+  );
+  return prepareEmail(
+    message.html ?? textToHtml(message.text ?? message.snippet),
+    {
+      allowRemote,
+      inlineImageUrl: (cid) => {
+        const attachmentId = inline.get(cid);
+        return attachmentId
+          ? `/api/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachmentId)}/image`
+          : undefined;
+      },
+    },
+  );
+}
 
 export function App() {
   const [auth, setAuth] = useState<"loading" | "in" | "out">("loading");
@@ -43,6 +73,8 @@ export function App() {
   const [messageIdx, setMessageIdx] = useState(0);
   const [pane, setPane] = useState<Pane>(0);
   const [help, setHelp] = useState(false);
+  const [shownImages, setShownImages] = useState<Set<string>>(new Set());
+  const [trustedSenders, setTrustedSenders] = useState(loadTrustedSenders);
   const frame = useRef<MessageFrameHandle>(null);
 
   const fail = useCallback((err: unknown) => {
@@ -67,6 +99,14 @@ export function App() {
   const detail = selectedId ? details[selectedId] : undefined;
   const messages = detail?.messages ?? [];
   const message = messages[messageIdx];
+  const sender = message ? emailAddress(message.from) : "";
+  const senderTrusted = trustedSenders.has(sender);
+  const allowRemote =
+    !!message && (senderTrusted || shownImages.has(message.id));
+  const prepared = useMemo(
+    () => (message ? renderMessage(message, allowRemote) : undefined),
+    [message, allowRemote],
+  );
 
   useEffect(() => {
     if (!selectedId || details[selectedId]) return;
@@ -112,10 +152,10 @@ export function App() {
       ?.scrollIntoView({ block: "nearest" });
   }, [messageIdx, detail]);
 
-  const live = useRef({ pane, threads, messages });
-  live.current = { pane, threads, messages };
+  const live = useRef({ pane, threads, messages, message, sender });
+  live.current = { pane, threads, messages, message, sender };
 
-  const sequencer = useMemo(() => {
+  const { sequencer, actions } = useMemo(() => {
     const move = (delta: number) => {
       const { pane, threads, messages } = live.current;
       if (pane === 0) {
@@ -146,9 +186,24 @@ export function App() {
       setMessageIdx((i) =>
         clamp(i + delta, 0, live.current.messages.length - 1),
       );
+    const showImages = () => {
+      const id = live.current.message?.id;
+      if (id) setShownImages((prev) => new Set(prev).add(id));
+    };
+    const toggleTrust = () => {
+      const { sender } = live.current;
+      if (!sender) return;
+      setTrustedSenders((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(sender)) next.add(sender);
+        saveTrustedSenders(next);
+        return next;
+      });
+    };
     const right = () => setPane((p) => Math.min(2, p + 1) as Pane);
 
-    return new KeySequencer({
+    const actions = { showImages, toggleTrust };
+    const sequencer = new KeySequencer({
       j: () => scroll(1),
       k: () => scroll(-1),
       h: () => setPane((p) => Math.max(0, p - 1) as Pane),
@@ -162,9 +217,12 @@ export function App() {
       G: () => jump("bottom"),
       "<C-d>": () => half(1),
       "<C-u>": () => half(-1),
+      "<leader>i": showImages,
+      "<leader>I": toggleTrust,
       "?": () => setHelp((h) => !h),
       "<Esc>": () => setHelp(false),
     });
+    return { sequencer, actions };
   }, []);
 
   const handleKey = useCallback(
@@ -295,11 +353,37 @@ export function App() {
                   </ul>
                 )}
               </div>
-              <MessageFrame
-                ref={frame}
-                message={message}
-                onKeyDown={handleKey}
-              />
+              {prepared && prepared.remoteCount > 0 && (
+                <div className="images-banner">
+                  {allowRemote ? (
+                    <span>
+                      {senderTrusted
+                        ? `Images from ${sender} are always shown.`
+                        : "Images are shown for this message."}
+                    </span>
+                  ) : (
+                    <>
+                      <span>Images in this message are hidden.</span>
+                      <button onClick={actions.showImages}>
+                        Show images <kbd>{"\\i"}</kbd>
+                      </button>
+                    </>
+                  )}
+                  <button onClick={actions.toggleTrust}>
+                    {senderTrusted
+                      ? "Stop always showing"
+                      : `Always show from ${sender}`}{" "}
+                    <kbd>{"\\I"}</kbd>
+                  </button>
+                </div>
+              )}
+              {prepared && (
+                <MessageFrame
+                  ref={frame}
+                  doc={prepared.doc}
+                  onKeyDown={handleKey}
+                />
+              )}
             </>
           )}
         </section>

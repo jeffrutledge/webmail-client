@@ -5,7 +5,8 @@ export interface PrepareOptions {
 
 export interface PreparedEmail {
   doc: string;
-  blockedCount: number;
+  /** Remote references found, whether or not they were allowed. */
+  remoteCount: number;
 }
 
 const CSP_BLOCKED =
@@ -65,7 +66,7 @@ export function prepareEmail(
   opts: PrepareOptions,
 ): PreparedEmail {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  let blockedCount = 0;
+  let remoteCount = 0;
 
   const rewrite = (url: string): string | null => {
     switch (classify(url)) {
@@ -74,25 +75,25 @@ export function prepareEmail(
       case "cid":
         return opts.inlineImageUrl(url.trim().slice(4)) ?? null;
       case "remote":
-        if (opts.allowRemote) return url;
-        blockedCount++;
-        return null;
+        remoteCount++;
+        return opts.allowRemote ? url : null;
       case "drop":
         return null;
     }
   };
 
   const rewriteCss = (css: string): string =>
-    css
-      .replace(/@import[^;]*;?/gi, (rule) => {
-        if (opts.allowRemote) return rule;
-        blockedCount++;
-        return "";
-      })
-      .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (_, _q, url: string) => {
+    css.replace(
+      /@import[^;]*;?|url\(\s*(['"]?)(.*?)\1\s*\)/gi,
+      (match, _q, url: string | undefined) => {
+        if (url === undefined) {
+          remoteCount++;
+          return opts.allowRemote ? match : "";
+        }
         const next = rewrite(url);
         return next === null ? "none" : `url("${next.replace(/"/g, "%22")}")`;
-      });
+      },
+    );
 
   doc.querySelectorAll(ALWAYS_REMOVE).forEach((el) => el.remove());
   doc.querySelectorAll("link").forEach((link) => {
@@ -100,10 +101,10 @@ export function prepareEmail(
     const href = link.getAttribute("href") ?? "";
     if (!isStylesheet || classify(href) !== "remote") {
       link.remove();
-    } else if (!opts.allowRemote) {
-      blockedCount++;
-      link.remove();
+      return;
     }
+    remoteCount++;
+    if (!opts.allowRemote) link.remove();
   });
 
   for (const el of doc.querySelectorAll("*")) {
@@ -125,7 +126,7 @@ export function prepareEmail(
         ) {
           continue;
         }
-        if (kinds.includes("remote")) blockedCount++;
+        if (kinds.includes("remote")) remoteCount++;
         el.removeAttribute(attr);
         continue;
       }
@@ -162,6 +163,6 @@ export function prepareEmail(
 
   return {
     doc: `<!doctype html>${doc.documentElement.outerHTML}`,
-    blockedCount,
+    remoteCount,
   };
 }
