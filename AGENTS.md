@@ -16,6 +16,14 @@ A custom web client for Gmail that behaves like the stock Gmail web UI, with vim
 3. **Label fuzzy finder**: `<leader>fl` (leader is `\`) opens an fzf-style fuzzy search to pick a label.
 4. **Gmail-compatible keybindings** where possible, e.g. `r` = reply all.
 
+### Stack decisions
+
+- **Frontend**: TypeScript + Vite.
+- **Compose editor**: CodeMirror 6 with `@replit/codemirror-vim`.
+- **Fuzzy finder**: the `fzf` npm package (fzf-for-js) — real fzf is a CLI and can't run in the browser.
+- **Drafts**: use the Gmail Drafts API (`users.drafts`) so drafts live in Gmail and show up in the stock client too. Autosave while composing.
+- **Gmail access**: Gmail API with a user-created OAuth client in Google Cloud Console. Backend vs. browser-only token handling is still undecided.
+
 ## Memory
 
 Make edits to this AGENTS.md file when:
