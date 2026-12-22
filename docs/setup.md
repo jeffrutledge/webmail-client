@@ -37,10 +37,10 @@ APP_ORIGIN=http://localhost:8787 npm start   # open http://localhost:8787
 
 ## Environment variables
 
-| Variable               | Default                 | Purpose                                                    |
-| ---------------------- | ----------------------- | ---------------------------------------------------------- |
-| `GOOGLE_CLIENT_ID`     | —                       | OAuth client ID (required)                                 |
-| `GOOGLE_CLIENT_SECRET` | —                       | OAuth client secret (required)                             |
-| `PORT`                 | `8787`                  | Backend port (binds to 127.0.0.1)                          |
+| Variable               | Default                 | Purpose                                                          |
+| ---------------------- | ----------------------- | ---------------------------------------------------------------- |
+| `GOOGLE_CLIENT_ID`     | —                       | OAuth client ID (required)                                       |
+| `GOOGLE_CLIENT_SECRET` | —                       | OAuth client secret (required)                                   |
+| `PORT`                 | `8787`                  | Backend port (binds to 127.0.0.1)                                |
 | `APP_ORIGIN`           | `http://localhost:5173` | Origin the browser uses; the OAuth redirect URI is built from it |
-| `DATA_DIR`             | `./data`                | Where the refresh token and sessions are stored (mode 0600) |
+| `DATA_DIR`             | `./data`                | Where the refresh token and sessions are stored (mode 0600)      |

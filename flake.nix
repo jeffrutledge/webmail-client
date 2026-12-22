@@ -18,6 +18,11 @@
       pkgs = nixpkgs.legacyPackages.${system};
       treefmtEval = inputs.treefmt-nix.lib.evalModule pkgs {
         programs.nixfmt.enable = true;
+        programs.prettier.enable = true;
+        settings.global.excludes = [
+          "package-lock.json"
+          "*/package-lock.json"
+        ];
         projectRootFile = "flake.nix";
       };
       pre-commit-check = inputs.git-hooks.lib.${system}.run {

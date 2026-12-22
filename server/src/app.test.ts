@@ -1,0 +1,134 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, expect, test, vi } from "vitest";
+import { createApp, type Deps } from "./app.js";
+import { GMAIL_SCOPE } from "./auth.js";
+import { Store } from "./store.js";
+
+const HOST = "localhost:5173";
+let deps: Deps;
+let app: ReturnType<typeof createApp>;
+
+beforeEach(async () => {
+  const store = new Store(await mkdtemp(join(tmpdir(), "app-")));
+  deps = {
+    config: { port: 8787, appOrigin: `http://${HOST}` },
+    store,
+    oauth: {
+      generateAuthUrl: vi.fn(() => "https://accounts.google.com/auth"),
+      getToken: vi.fn(async () => ({
+        tokens: { refresh_token: "r", access_token: "a", scope: GMAIL_SCOPE },
+      })) as unknown as Deps["oauth"]["getToken"],
+      setCredentials: vi.fn(),
+    },
+    gmail: {
+      labels: vi.fn(async () => [
+        { id: "INBOX", name: "INBOX", type: "system" as const },
+      ]),
+      listThreads: vi.fn(async () => ({ threads: [] })),
+      getThread: vi.fn(async (id: string) => ({ id, messages: [] })),
+    },
+  };
+  app = createApp(deps);
+});
+
+const req = (path: string, init: RequestInit & { host?: string } = {}) => {
+  const headers = new Headers(init.headers);
+  headers.set("host", init.host ?? HOST);
+  return app.request(path, { ...init, headers });
+};
+
+const cookieValue = (res: Response, name: string) =>
+  res.headers
+    .getSetCookie()
+    .find((c) => c.startsWith(`${name}=`))
+    ?.split(";")[0]
+    ?.slice(name.length + 1);
+
+async function login() {
+  const start = await req("/auth/login");
+  const state = cookieValue(start, "oauth_state")!;
+  const res = await req(`/auth/callback?code=c&state=${state}`, {
+    headers: { cookie: `oauth_state=${state}` },
+  });
+  return { res, session: cookieValue(res, "session") };
+}
+
+test("rejects unknown Host headers", async () => {
+  const res = await req("/api/labels", { host: "evil.example:5173" });
+  expect(res.status).toBe(403);
+});
+
+test("rejects cross-origin mutating requests", async () => {
+  const res = await req("/auth/logout", {
+    method: "POST",
+    headers: { origin: "https://evil.example" },
+  });
+  expect(res.status).toBe(403);
+});
+
+test("api requires a session", async () => {
+  expect((await req("/api/labels")).status).toBe(401);
+  expect(
+    (await req("/api/labels", { headers: { cookie: "session=bogus" } })).status,
+  ).toBe(401);
+});
+
+test("callback rejects mismatched state", async () => {
+  await req("/auth/login");
+  const res = await req("/auth/callback?code=c&state=wrong", {
+    headers: { cookie: "oauth_state=right" },
+  });
+  expect(res.status).toBe(400);
+  expect(deps.oauth.getToken).not.toHaveBeenCalled();
+});
+
+test("callback rejects tokens without the gmail scope", async () => {
+  vi.mocked(deps.oauth.getToken).mockResolvedValueOnce({
+    tokens: { refresh_token: "r", scope: "openid" },
+  } as never);
+  const { res, session } = await login();
+  expect(res.status).toBe(400);
+  expect(session).toBeUndefined();
+});
+
+test("login issues a strict session cookie that unlocks the api", async () => {
+  const { res, session } = await login();
+  expect(res.status).toBe(302);
+  const setCookie = res.headers
+    .getSetCookie()
+    .find((c) => c.startsWith("session="))!;
+  expect(setCookie).toMatch(/HttpOnly/i);
+  expect(setCookie).toMatch(/SameSite=Strict/i);
+
+  const state = await deps.store.read();
+  expect(state.tokens?.refresh_token).toBe("r");
+  expect(JSON.stringify(state)).not.toContain(session!);
+
+  const labels = await req("/api/labels", {
+    headers: { cookie: `session=${session}` },
+  });
+  expect(labels.status).toBe(200);
+
+  await req("/auth/logout", {
+    method: "POST",
+    headers: { cookie: `session=${session}`, origin: `http://${HOST}` },
+  });
+  expect(
+    (await req("/api/labels", { headers: { cookie: `session=${session}` } }))
+      .status,
+  ).toBe(401);
+});
+
+test("maps revoked refresh tokens to reauth", async () => {
+  const { session } = await login();
+  vi.mocked(deps.gmail.labels).mockRejectedValueOnce(
+    new Error("invalid_grant"),
+  );
+  const res = await req("/api/labels", {
+    headers: { cookie: `session=${session}` },
+  });
+  expect(res.status).toBe(401);
+  expect(await res.json()).toEqual({ error: "reauth" });
+});

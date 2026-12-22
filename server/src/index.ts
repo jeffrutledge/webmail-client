@@ -1,0 +1,24 @@
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { relative } from "node:path";
+import { createApp } from "./app.js";
+import { createOAuthClient } from "./auth.js";
+import { loadConfig } from "./config.js";
+import { Gmail } from "./gmail.js";
+import { Store } from "./store.js";
+
+const config = loadConfig();
+const store = new Store(config.dataDir);
+const oauth = await createOAuthClient(config, store);
+const app = createApp({ config, store, oauth, gmail: new Gmail(oauth) });
+
+const root = relative(process.cwd(), config.webDist);
+app.use("/*", serveStatic({ root }));
+app.get("/*", serveStatic({ root, path: "index.html" }));
+
+serve(
+  { fetch: app.fetch, port: config.port, hostname: "127.0.0.1" },
+  (info) => {
+    console.log(`server listening on http://127.0.0.1:${info.port}`);
+  },
+);

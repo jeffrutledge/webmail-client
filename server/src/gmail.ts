@@ -1,0 +1,97 @@
+import type { OAuth2Client } from "google-auth-library";
+import type { GmailLabel, GmailThread } from "./gmail-types.js";
+import {
+  toMessageView,
+  toThreadSummary,
+  type MessageView,
+  type ThreadSummary,
+} from "./mime.js";
+
+const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
+const SUMMARY_HEADERS = ["Subject", "From", "To", "Date"];
+
+export interface ThreadPage {
+  threads: ThreadSummary[];
+  nextPageToken?: string;
+}
+
+export interface ListThreadsOptions {
+  labelId?: string;
+  q?: string;
+  pageToken?: string;
+}
+
+export interface GmailApi {
+  labels(): Promise<GmailLabel[]>;
+  listThreads(opts: ListThreadsOptions): Promise<ThreadPage>;
+  getThread(id: string): Promise<{ id: string; messages: MessageView[] }>;
+}
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return results;
+}
+
+export class Gmail implements GmailApi {
+  constructor(private auth: OAuth2Client) {}
+
+  private async get<T>(
+    path: string,
+    params: [string, string | undefined][] = [],
+  ): Promise<T> {
+    const search = new URLSearchParams();
+    for (const [k, v] of params) if (v !== undefined) search.append(k, v);
+    const qs = search.size ? `?${search}` : "";
+    const res = await this.auth.request<T>({ url: `${BASE}${path}${qs}` });
+    return res.data;
+  }
+
+  async labels() {
+    const res = await this.get<{ labels?: GmailLabel[] }>("/labels");
+    return res.labels ?? [];
+  }
+
+  async listThreads({ labelId, q, pageToken }: ListThreadsOptions) {
+    const res = await this.get<{
+      threads?: { id: string }[];
+      nextPageToken?: string;
+    }>("/threads", [
+      ["maxResults", "50"],
+      ["labelIds", labelId],
+      ["q", q],
+      ["pageToken", pageToken],
+    ]);
+    const threads = await mapLimit(res.threads ?? [], 10, (t) =>
+      this.get<GmailThread>(`/threads/${encodeURIComponent(t.id)}`, [
+        ["format", "metadata"],
+        ...SUMMARY_HEADERS.map((h): [string, string] => ["metadataHeaders", h]),
+      ]),
+    );
+    return {
+      threads: threads.map(toThreadSummary),
+      ...(res.nextPageToken ? { nextPageToken: res.nextPageToken } : {}),
+    };
+  }
+
+  async getThread(id: string) {
+    const t = await this.get<GmailThread>(
+      `/threads/${encodeURIComponent(id)}`,
+      [["format", "full"]],
+    );
+    return { id: t.id, messages: (t.messages ?? []).map(toMessageView) };
+  }
+}
