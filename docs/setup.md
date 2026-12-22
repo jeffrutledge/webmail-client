@@ -6,13 +6,16 @@ The app talks to Gmail through your own OAuth client. One-time setup:
 
 1. Create a project at <https://console.cloud.google.com/>.
 2. **APIs & Services → Library**: enable the **Gmail API**.
-3. **Google Auth Platform → Branding**: set the app name, user support email and developer contact email. Leave the homepage, privacy policy and authorized domains empty.
+3. **Google Auth Platform → Branding**: set the app name, user support email and developer contact email, plus an **app home page**, a **privacy policy link** and an **authorized domain**.
+   - The console refuses to publish until all of these are filled in ("you must complete your configuration on the Branding page"), even with no scopes listed under Data access.
+   - Nobody reviews them for an unverified personal app, but they must be real public pages on a domain you control, such as your own domain or `<user>.github.io`. Add that domain under authorized domains.
+   - One short page can serve as both: say it is a single-user Gmail client that runs on your own machine, and that mail and tokens stay there and are not shared.
 4. **Google Auth Platform → Audience**: user type **External**, then **Publish app** so the status is **In production**.
    - Do not leave it in Testing: for External apps in Testing, refresh tokens expire after 7 days and you would have to log in weekly.
    - You do not need Google's verification for personal use. You will see a "Google hasn't verified this app" screen when you log in; click **Advanced → Go to (app name)**.
    - **Internal** is not an option for a personal gmail.com account: it requires the Cloud project to belong to a Google Workspace organization and only admits that organization's users. If your mailbox is a Workspace account, pick Internal instead; it needs no publishing, has no 7-day token expiry and shows no unverified-app screen.
 5. **Google Auth Platform → Data access**: leave it empty. Do **not** add `gmail.modify`.
-   - It is a restricted scope. If it is listed here, **Publish app** turns into a verification request that requires a homepage, a privacy policy and a verified domain.
+   - It is a restricted scope. Listing it here ties publishing to Google's verification process, which you don't need.
    - The app still gets Gmail access: the backend requests the scope in the login URL, and unverified apps may request scopes they don't list. You will still see the unverified-app screen, and the consent screen will still list Gmail access.
    - If you already added it, remove it and then publish.
 6. **Google Auth Platform → Clients → Create client**: type **Web application**, with these authorized redirect URIs:
