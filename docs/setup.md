@@ -26,8 +26,10 @@ The app talks to Gmail through your own OAuth client. One-time setup:
 
 ## Running
 
+Node.js comes from the flake's dev shell. With direnv, `.envrc` loads it when you enter the repo; otherwise run `nix develop` first. npm packages are not managed by Nix: `npm ci` installs the versions pinned in `package-lock.json` into `node_modules/` in the repo.
+
 ```sh
-npm install
+npm ci
 npm run dev      # backend on :8787, Vite on :5173 — open http://localhost:5173
 ```
 
