@@ -34,6 +34,10 @@ Make edits to this AGENTS.md file when:
 - the user corrected a mistake: write down the corrected pattern to avoid making it again.
 - something took a lot of time to work through: write down hints for next time
 
+### Hints
+
+- **Verifying UI changes**: agents can't complete Google OAuth, so run `npm run dev:demo` (fixture data, port 5173) and drive it with `playwright-core` using a nix Chromium: `executablePath` from `nix build nixpkgs#chromium --no-link --print-out-paths` + `/bin/chromium`. Playwright's downloaded browsers don't run on NixOS. Keep such scripts in the scratchpad, not the repo. Visiting `/auth/login` logs straight in.
+
 ## Style
 
 - **Comments**: Use sparingly, only when the implementation would be very hard to read otherwise.

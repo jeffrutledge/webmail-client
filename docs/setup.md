@@ -28,6 +28,8 @@ npm install
 npm run dev      # backend on :8787, Vite on :5173 — open http://localhost:5173
 ```
 
+Without Google credentials, `npm run dev:demo` serves fixture data instead of Gmail ("Sign in" logs you straight in).
+
 Production build:
 
 ```sh
