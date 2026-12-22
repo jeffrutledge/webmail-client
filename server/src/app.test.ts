@@ -28,6 +28,7 @@ beforeEach(async () => {
       ]),
       listThreads: vi.fn(async () => ({ threads: [] })),
       getThread: vi.fn(async (id: string) => ({ id, messages: [] })),
+      attachment: vi.fn(async () => new Uint8Array()),
     },
   };
   app = createApp(deps);
@@ -131,4 +132,24 @@ test("maps revoked refresh tokens to reauth", async () => {
   });
   expect(res.status).toBe(401);
   expect(await res.json()).toEqual({ error: "reauth" });
+});
+
+test("serves inline images only when the bytes are a raster image", async () => {
+  const { session } = await login();
+  const headers = { cookie: `session=${session}` };
+  const url = "/api/messages/m1/attachments/a1/image";
+
+  vi.mocked(deps.gmail.attachment).mockResolvedValueOnce(
+    Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]),
+  );
+  const ok = await req(url, { headers });
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("content-type")).toBe("image/jpeg");
+  expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(deps.gmail.attachment).toHaveBeenCalledWith("m1", "a1");
+
+  vi.mocked(deps.gmail.attachment).mockResolvedValueOnce(
+    new TextEncoder().encode("<html><script>alert(1)</script>"),
+  );
+  expect((await req(url, { headers })).status).toBe(415);
 });

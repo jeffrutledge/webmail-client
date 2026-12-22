@@ -16,6 +16,7 @@ export interface GmailApi {
   labels(): Promise<Label[]>;
   listThreads(opts: ListThreadsOptions): Promise<ThreadPage>;
   getThread(id: string): Promise<ThreadDetail>;
+  attachment(messageId: string, attachmentId: string): Promise<Uint8Array>;
 }
 
 async function mapLimit<T, R>(
@@ -88,5 +89,12 @@ export class Gmail implements GmailApi {
       [["format", "full"]],
     );
     return { id: t.id, messages: (t.messages ?? []).map(toMessageView) };
+  }
+
+  async attachment(messageId: string, attachmentId: string) {
+    const res = await this.get<{ data: string }>(
+      `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+    return Buffer.from(res.data, "base64url");
   }
 }

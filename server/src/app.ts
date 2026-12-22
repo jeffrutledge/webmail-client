@@ -4,6 +4,7 @@ import type { OAuth2Client } from "google-auth-library";
 import { GMAIL_SCOPE, randomToken } from "./auth.js";
 import type { Config } from "./config.js";
 import type { GmailApi } from "./gmail.js";
+import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
 
 export interface Deps {
@@ -132,6 +133,20 @@ export function createApp({ config, store, oauth, gmail }: Deps) {
   api.get("/threads/:id", async (c) =>
     c.json(await gmail.getThread(c.req.param("id"))),
   );
+  api.get("/messages/:id/attachments/:attachmentId/image", async (c) => {
+    const bytes = await gmail.attachment(
+      c.req.param("id"),
+      c.req.param("attachmentId"),
+    );
+    const type = sniffImage(bytes);
+    if (!type) return c.json({ error: "not a supported image" }, 415);
+    return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
+      "Content-Type": type,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, max-age=86400",
+    });
+  });
   api.onError((err, c) => {
     const status = statusOf(err);
     if (status === 401 || /invalid_grant/.test(String(err))) {

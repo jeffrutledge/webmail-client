@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import type { Deps } from "./app.js";
 import type {
   Label,
@@ -27,6 +28,45 @@ const TOPICS = [
 const PAGE_SIZE = 25;
 const THREAD_COUNT = 60;
 
+function solidPng(
+  width: number,
+  height: number,
+  rgb: [number, number, number],
+) {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.from([
+    0,
+    ...Array.from({ length: width }, () => rgb).flat(),
+  ]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const INLINE_LOGO = solidPng(120, 40, [11, 87, 208]);
+
+const IMAGE_DEMO_HTML = `
+  <p>This message has an inline image, which always shows:</p>
+  <p><img src="cid:logo@demo" alt="inline logo"></p>
+  <p>…and remote content, which is blocked until you allow it:</p>
+  <p><img src="https://images.example.invalid/photo.png" alt="remote photo" width="200" height="100"></p>
+  <div style="background-image: url(https://images.example.invalid/bg.png); padding: 8px">styled div</div>
+  <img src="https://tracker.example.invalid/open.gif" width="1" height="1">`;
+
 function buildThread(i: number): ThreadDetail {
   const id = `demo-thread-${i}`;
   const subject = `${TOPICS[i % TOPICS.length]} (${i + 1})`;
@@ -50,22 +90,34 @@ function buildThread(i: number): ThreadDetail {
       snippet: `Message ${j + 1} of ${count} in thread ${i + 1} &amp; more…`,
       messageId: `<${id}-m${j}@example.com>`,
       references: "",
-      ...(i % 2 === 0
-        ? {
-            html: `<h2>Hello from thread ${i + 1}</h2><p>${text.replace(/\n/g, "<br>")}</p><p><a href="https://example.com">A link</a></p>`,
-          }
-        : { text }),
+      ...(i === 0
+        ? { html: IMAGE_DEMO_HTML }
+        : i % 2 === 0
+          ? {
+              html: `<h2>Hello from thread ${i + 1}</h2><p>${text.replace(/\n/g, "<br>")}</p><p><a href="https://example.com">A link</a></p>`,
+            }
+          : { text }),
       attachments:
-        i % 5 === 0
+        i === 0
           ? [
               {
-                filename: "report.pdf",
-                mimeType: "application/pdf",
-                size: 12345,
-                attachmentId: "att",
+                filename: "logo.png",
+                mimeType: "image/png",
+                size: INLINE_LOGO.length,
+                attachmentId: "logo",
+                contentId: "logo@demo",
               },
             ]
-          : [],
+          : i % 5 === 0
+            ? [
+                {
+                  filename: "report.pdf",
+                  mimeType: "application/pdf",
+                  size: 12345,
+                  attachmentId: "att",
+                },
+              ]
+            : [],
     };
   });
   return { id, messages };
@@ -108,6 +160,10 @@ export class DemoGmail implements GmailApi {
     const thread = THREADS.find((t) => t.id === id);
     if (!thread) throw Object.assign(new Error("not found"), { status: 404 });
     return thread;
+  }
+
+  async attachment(): Promise<Uint8Array> {
+    return INLINE_LOGO;
   }
 }
 
