@@ -11,7 +11,6 @@ import {
 } from "./format.ts";
 import { eventToKey, KeySequencer } from "./keymap.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
-import { loadTrustedSenders, saveTrustedSenders } from "./trustedSenders.ts";
 import type {
   Label,
   MessageView,
@@ -74,13 +73,20 @@ export function App() {
   const [pane, setPane] = useState<Pane>(0);
   const [help, setHelp] = useState(false);
   const [shownImages, setShownImages] = useState<Set<string>>(new Set());
-  const [trustedSenders, setTrustedSenders] = useState(loadTrustedSenders);
+  const [trustedSenders, setTrustedSenders] = useState<Set<string>>(new Set());
   const frame = useRef<MessageFrameHandle>(null);
 
   const fail = useCallback((err: unknown) => {
     if (err instanceof AuthError) setAuth("out");
     else setError(err instanceof Error ? err.message : String(err));
   }, []);
+
+  useEffect(() => {
+    api
+      .trustedSenders()
+      .then((list) => setTrustedSenders(new Set(list)))
+      .catch(fail);
+  }, [fail]);
 
   useEffect(() => {
     Promise.all([api.labels(), api.threads(labelId)])
@@ -152,8 +158,15 @@ export function App() {
       ?.scrollIntoView({ block: "nearest" });
   }, [messageIdx, detail]);
 
-  const live = useRef({ pane, threads, messages, message, sender });
-  live.current = { pane, threads, messages, message, sender };
+  const live = useRef({
+    pane,
+    threads,
+    messages,
+    message,
+    sender,
+    trustedSenders,
+  });
+  live.current = { pane, threads, messages, message, sender, trustedSenders };
 
   const { sequencer, actions } = useMemo(() => {
     const move = (delta: number) => {
@@ -191,14 +204,23 @@ export function App() {
       if (id) setShownImages((prev) => new Set(prev).add(id));
     };
     const toggleTrust = () => {
-      const { sender } = live.current;
+      const { sender, trustedSenders } = live.current;
       if (!sender) return;
-      setTrustedSenders((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(sender)) next.add(sender);
-        saveTrustedSenders(next);
-        return next;
-      });
+      const trust = !trustedSenders.has(sender);
+      const apply = (add: boolean) =>
+        setTrustedSenders((prev) => {
+          const next = new Set(prev);
+          if (add) next.add(sender);
+          else next.delete(sender);
+          return next;
+        });
+      apply(trust);
+      (trust ? api.trustSender(sender) : api.untrustSender(sender)).catch(
+        (err: unknown) => {
+          apply(!trust);
+          fail(err);
+        },
+      );
     };
     const right = () => setPane((p) => Math.min(2, p + 1) as Pane);
 
@@ -223,7 +245,7 @@ export function App() {
       "<Esc>": () => setHelp(false),
     });
     return { sequencer, actions };
-  }, []);
+  }, [fail]);
 
   const handleKey = useCallback(
     (e: KeyboardEvent) => {

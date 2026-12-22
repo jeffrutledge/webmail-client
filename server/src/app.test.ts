@@ -153,3 +153,60 @@ test("serves inline images only when the bytes are a raster image", async () => 
   );
   expect((await req(url, { headers })).status).toBe(415);
 });
+
+test("trusted image senders persist in the store", async () => {
+  const { session } = await login();
+  const headers = { cookie: `session=${session}`, origin: `http://${HOST}` };
+  const list = async () =>
+    (await req("/api/trusted-senders", { headers })).json();
+
+  expect(await list()).toEqual([]);
+  const put = (addr: string) =>
+    req(`/api/trusted-senders/${encodeURIComponent(addr)}`, {
+      method: "PUT",
+      headers,
+    });
+  expect((await put("Ada@Example.com")).status).toBe(204);
+  expect((await put("bob@example.com")).status).toBe(204);
+  expect((await put("not an address")).status).toBe(400);
+  expect(await list()).toEqual(["ada@example.com", "bob@example.com"]);
+  expect((await deps.store.read()).trustedImageSenders).toEqual([
+    "ada@example.com",
+    "bob@example.com",
+  ]);
+
+  await req("/api/trusted-senders/ada%40example.com", {
+    method: "DELETE",
+    headers,
+  });
+  expect(await list()).toEqual(["bob@example.com"]);
+});
+
+test("trusted sender changes require a session and same origin", async () => {
+  const { session } = await login();
+  const url = "/api/trusted-senders/ada%40example.com";
+  expect((await req(url, { method: "PUT" })).status).toBe(401);
+  expect(
+    (
+      await req(url, {
+        method: "PUT",
+        headers: {
+          cookie: `session=${session}`,
+          origin: "https://evil.example",
+        },
+      })
+    ).status,
+  ).toBe(403);
+});
+
+test("logging in again keeps trusted senders", async () => {
+  const { session } = await login();
+  await req("/api/trusted-senders/ada%40example.com", {
+    method: "PUT",
+    headers: { cookie: `session=${session}`, origin: `http://${HOST}` },
+  });
+  await login();
+  expect((await deps.store.read()).trustedImageSenders).toEqual([
+    "ada@example.com",
+  ]);
+});

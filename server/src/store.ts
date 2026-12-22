@@ -6,6 +6,7 @@ import type { Credentials } from "google-auth-library";
 export interface State {
   tokens?: Credentials;
   sessionHashes: string[];
+  trustedImageSenders?: string[];
 }
 
 export const hashSession = (token: string) =>

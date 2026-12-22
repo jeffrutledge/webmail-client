@@ -1,4 +1,4 @@
-import { Hono, type MiddlewareHandler } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { OAuth2Client } from "google-auth-library";
 import { GMAIL_SCOPE, randomToken } from "./auth.js";
@@ -17,6 +17,13 @@ export interface Deps {
 const SESSION_COOKIE = "session";
 const STATE_COOKIE = "oauth_state";
 const SESSION_MAX_AGE = 400 * 24 * 60 * 60;
+
+function normalizeAddress(raw: string): string | undefined {
+  const address = raw.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+$/.test(address) && address.length <= 320
+    ? address
+    : undefined;
+}
 
 function statusOf(err: unknown): number | undefined {
   const e = err as { status?: number; response?: { status?: number } };
@@ -98,6 +105,7 @@ export function createApp({ config, store, oauth, gmail }: Deps) {
 
     const session = randomToken();
     await store.update((s) => ({
+      ...s,
       tokens,
       sessionHashes: [...s.sessionHashes, hashSession(session)],
     }));
@@ -126,6 +134,24 @@ export function createApp({ config, store, oauth, gmail }: Deps) {
   const api = new Hono();
   api.use(requireSession);
   api.get("/labels", async (c) => c.json(await gmail.labels()));
+
+  api.get("/trusted-senders", async (c) =>
+    c.json((await store.read()).trustedImageSenders ?? []),
+  );
+  const updateTrusted = (add: boolean) => async (c: Context) => {
+    const address = normalizeAddress(c.req.param("address") ?? "");
+    if (!address) return c.json({ error: "invalid address" }, 400);
+    await store.update((s) => {
+      const set = new Set(s.trustedImageSenders);
+      if (add) set.add(address);
+      else set.delete(address);
+      return { ...s, trustedImageSenders: [...set].sort() };
+    });
+    return c.body(null, 204);
+  };
+  api.put("/trusted-senders/:address", updateTrusted(true));
+  api.delete("/trusted-senders/:address", updateTrusted(false));
+
   api.get("/threads", async (c) => {
     const { labelId, q, pageToken } = c.req.query();
     return c.json(await gmail.listThreads({ labelId, q, pageToken }));
