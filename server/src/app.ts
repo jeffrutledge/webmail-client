@@ -6,12 +6,14 @@ import type { Config } from "./config.js";
 import type { GmailApi } from "./gmail.js";
 import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
+import type { TrustedSenders } from "./trustedSenders.js";
 
 export interface Deps {
   config: Pick<Config, "port" | "appOrigin">;
   store: Store;
   oauth: Pick<OAuth2Client, "generateAuthUrl" | "getToken" | "setCredentials">;
   gmail: GmailApi;
+  trusted: TrustedSenders;
 }
 
 const SESSION_COOKIE = "session";
@@ -30,7 +32,7 @@ function statusOf(err: unknown): number | undefined {
   return e?.response?.status ?? e?.status;
 }
 
-export function createApp({ config, store, oauth, gmail }: Deps) {
+export function createApp({ config, store, oauth, gmail, trusted }: Deps) {
   const app = new Hono();
   const appOrigin = new URL(config.appOrigin);
   const allowedHosts = new Set([
@@ -135,18 +137,11 @@ export function createApp({ config, store, oauth, gmail }: Deps) {
   api.use(requireSession);
   api.get("/labels", async (c) => c.json(await gmail.labels()));
 
-  api.get("/trusted-senders", async (c) =>
-    c.json((await store.read()).trustedImageSenders ?? []),
-  );
+  api.get("/trusted-senders", async (c) => c.json(await trusted.list()));
   const updateTrusted = (add: boolean) => async (c: Context) => {
     const address = normalizeAddress(c.req.param("address") ?? "");
     if (!address) return c.json({ error: "invalid address" }, 400);
-    await store.update((s) => {
-      const set = new Set(s.trustedImageSenders);
-      if (add) set.add(address);
-      else set.delete(address);
-      return { ...s, trustedImageSenders: [...set].sort() };
-    });
+    await trusted.set(address, add);
     return c.body(null, 204);
   };
   api.put("/trusted-senders/:address", updateTrusted(true));

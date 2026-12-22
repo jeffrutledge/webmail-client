@@ -41,11 +41,12 @@ APP_ORIGIN=http://localhost:8787 npm start   # open http://localhost:8787
 
 ## Environment variables
 
-| Variable                    | Default                 | Purpose                                                                                                                                                         |
-| --------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GOOGLE_CLIENT_ID`          | —                       | OAuth client ID (required)                                                                                                                                      |
-| `GOOGLE_CLIENT_SECRET`      | —                       | OAuth client secret (required)                                                                                                                                  |
-| `GOOGLE_CLIENT_SECRET_FILE` | —                       | Path to a file holding the secret, used instead of `GOOGLE_CLIENT_SECRET` (for agenix or systemd `LoadCredential`). `GOOGLE_CLIENT_ID_FILE` works the same way. |
-| `PORT`                      | `8787`                  | Backend port (binds to 127.0.0.1)                                                                                                                               |
-| `APP_ORIGIN`                | `http://localhost:5173` | Origin the browser uses; the OAuth redirect URI is built from it                                                                                                |
-| `DATA_DIR`                  | `./data`                | Where the refresh token and sessions are stored (mode 0600)                                                                                                     |
+| Variable                    | Default                 | Purpose                                                                                                                                                                                         |
+| --------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GOOGLE_CLIENT_ID`          | —                       | OAuth client ID (required)                                                                                                                                                                      |
+| `GOOGLE_CLIENT_SECRET`      | —                       | OAuth client secret (required)                                                                                                                                                                  |
+| `GOOGLE_CLIENT_SECRET_FILE` | —                       | Path to a file holding the secret, used instead of `GOOGLE_CLIENT_SECRET` (for agenix or systemd `LoadCredential`). `GOOGLE_CLIENT_ID_FILE` works the same way.                                 |
+| `PORT`                      | `8787`                  | Backend port (binds to 127.0.0.1)                                                                                                                                                               |
+| `APP_ORIGIN`                | `http://localhost:5173` | Origin the browser uses; the OAuth redirect URI is built from it                                                                                                                                |
+| `DATA_DIR`                  | `./data`                | Where the refresh token and sessions are stored (mode 0600)                                                                                                                                     |
+| `TRUSTED_SENDERS_FILE`      | —                       | Keep the "always show images" sender list in this text file (one address per line) instead of the state file, e.g. inside a git-tracked config repo. `~` is expanded. Re-read on every request. |

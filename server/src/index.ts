@@ -7,19 +7,30 @@ import { loadConfig } from "./config.js";
 import { DemoGmail, demoOAuth } from "./demo.js";
 import { Gmail } from "./gmail.js";
 import { Store } from "./store.js";
+import { fileTrustedSenders, stateTrustedSenders } from "./trustedSenders.js";
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
+const trusted = config.trustedSendersFile
+  ? fileTrustedSenders(config.trustedSendersFile)
+  : stateTrustedSenders(store);
 const app = config.demo
   ? createApp({
       config,
       store,
+      trusted,
       oauth: demoOAuth(config.appOrigin),
       gmail: new DemoGmail(),
     })
   : await (async () => {
       const oauth = await createOAuthClient(config, store);
-      return createApp({ config, store, oauth, gmail: new Gmail(oauth) });
+      return createApp({
+        config,
+        store,
+        trusted,
+        oauth,
+        gmail: new Gmail(oauth),
+      });
     })();
 
 const root = relative(process.cwd(), config.webDist);
@@ -31,5 +42,8 @@ serve(
   (info) => {
     const mode = config.demo ? " (demo data)" : "";
     console.log(`server listening on http://127.0.0.1:${info.port}${mode}`);
+    if (config.trustedSendersFile) {
+      console.log(`trusted image senders: ${config.trustedSendersFile}`);
+    }
   },
 );

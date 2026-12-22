@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +13,7 @@ export interface Config {
   dataDir: string;
   webDist: string;
   demo: boolean;
+  trustedSendersFile?: string;
 }
 
 export function loadConfig(): Config {
@@ -46,5 +48,12 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     ),
     webDist: resolve(repoRoot, "web/dist"),
     demo,
+    ...(env.TRUSTED_SENDERS_FILE
+      ? {
+          trustedSendersFile: resolve(
+            env.TRUSTED_SENDERS_FILE.replace(/^~(?=\/|$)/, homedir()),
+          ),
+        }
+      : {}),
   };
 }

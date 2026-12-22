@@ -1,5 +1,5 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { readConfig } from "./config.js";
@@ -27,4 +27,13 @@ test("rejects both NAME and NAME_FILE", async () => {
 test("requires credentials outside demo mode", () => {
   expect(() => readConfig({})).toThrow(/GOOGLE_CLIENT_ID/);
   expect(readConfig({ DEMO: "1" }).demo).toBe(true);
+});
+
+test("expands ~ in TRUSTED_SENDERS_FILE", () => {
+  const config = readConfig({
+    DEMO: "1",
+    TRUSTED_SENDERS_FILE: "~/repo/trusted.txt",
+  });
+  expect(config.trustedSendersFile).toBe(join(homedir(), "repo/trusted.txt"));
+  expect(readConfig({ DEMO: "1" }).trustedSendersFile).toBeUndefined();
 });

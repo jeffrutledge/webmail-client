@@ -5,6 +5,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createApp, type Deps } from "./app.js";
 import { GMAIL_SCOPE } from "./auth.js";
 import { Store } from "./store.js";
+import { stateTrustedSenders } from "./trustedSenders.js";
 
 const HOST = "localhost:5173";
 let deps: Deps;
@@ -30,6 +31,7 @@ beforeEach(async () => {
       getThread: vi.fn(async (id: string) => ({ id, messages: [] })),
       attachment: vi.fn(async () => new Uint8Array()),
     },
+    trusted: stateTrustedSenders(store),
   };
   app = createApp(deps);
 });
