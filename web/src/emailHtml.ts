@@ -1,0 +1,167 @@
+export interface PrepareOptions {
+  allowRemote: boolean;
+  inlineImageUrl: (contentId: string) => string | undefined;
+}
+
+export interface PreparedEmail {
+  doc: string;
+  blockedCount: number;
+}
+
+const CSP_BLOCKED =
+  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:";
+const CSP_ALLOWED =
+  "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline' https: http:; font-src data: https: http:; media-src https: http:";
+
+const BASE_STYLE = `
+  body { margin: 16px; font: 14px/1.5 system-ui, sans-serif; color: #202124; background: #fff; word-wrap: break-word; }
+  pre.plain { white-space: pre-wrap; font: inherit; margin: 0; }
+  img { max-width: 100%; height: auto; }
+`;
+
+const ALWAYS_REMOVE =
+  "script, noscript, iframe, frame, frameset, object, embed, applet, base, meta[http-equiv], portal";
+const URL_ATTRS = [
+  "src",
+  "srcset",
+  "background",
+  "poster",
+  "href",
+  "xlink:href",
+];
+const NAVIGATION_TAGS = new Set(["a", "area"]);
+
+type UrlKind = "cid" | "keep" | "remote" | "drop";
+
+function classify(url: string): UrlKind {
+  const u = url.trim().toLowerCase();
+  if (u.startsWith("cid:")) return "cid";
+  if (u.startsWith("data:") || u.startsWith("#") || u === "") return "keep";
+  if (/^(https?:)?\/\//.test(u)) return "remote";
+  return "drop";
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
+}
+
+export function textToHtml(text: string): string {
+  return `<pre class="plain">${escapeHtml(text)}</pre>`;
+}
+
+/**
+ * Rewrites email HTML so that, unless allowed, nothing is fetched from the
+ * network: remote URLs are stripped here, and the injected CSP blocks anything
+ * this misses. `cid:` references are pointed at the backend's inline image route.
+ */
+export function prepareEmail(
+  html: string,
+  opts: PrepareOptions,
+): PreparedEmail {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  let blockedCount = 0;
+
+  const rewrite = (url: string): string | null => {
+    switch (classify(url)) {
+      case "keep":
+        return url;
+      case "cid":
+        return opts.inlineImageUrl(url.trim().slice(4)) ?? null;
+      case "remote":
+        if (opts.allowRemote) return url;
+        blockedCount++;
+        return null;
+      case "drop":
+        return null;
+    }
+  };
+
+  const rewriteCss = (css: string): string =>
+    css
+      .replace(/@import[^;]*;?/gi, (rule) => {
+        if (opts.allowRemote) return rule;
+        blockedCount++;
+        return "";
+      })
+      .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (_, _q, url: string) => {
+        const next = rewrite(url);
+        return next === null ? "none" : `url("${next.replace(/"/g, "%22")}")`;
+      });
+
+  doc.querySelectorAll(ALWAYS_REMOVE).forEach((el) => el.remove());
+  doc.querySelectorAll("link").forEach((link) => {
+    const isStylesheet = /(^|\s)stylesheet(\s|$)/i.test(link.rel);
+    const href = link.getAttribute("href") ?? "";
+    if (!isStylesheet || classify(href) !== "remote") {
+      link.remove();
+    } else if (!opts.allowRemote) {
+      blockedCount++;
+      link.remove();
+    }
+  });
+
+  for (const el of doc.querySelectorAll("*")) {
+    el.removeAttribute("ping");
+    for (const attr of URL_ATTRS) {
+      const value = el.getAttribute(attr);
+      if (value === null) continue;
+      if (attr === "href" && NAVIGATION_TAGS.has(el.localName)) continue;
+      if (attr === "srcset") {
+        const urls = value
+          .split(",")
+          .map((c) => c.trim().split(/\s+/)[0] ?? "");
+        const kinds = urls.map(classify);
+        if (kinds.every((k) => k === "keep")) continue;
+        if (
+          kinds.includes("remote") &&
+          opts.allowRemote &&
+          !kinds.includes("drop")
+        ) {
+          continue;
+        }
+        if (kinds.includes("remote")) blockedCount++;
+        el.removeAttribute(attr);
+        continue;
+      }
+      const next = rewrite(value);
+      if (next === null) el.removeAttribute(attr);
+      else if (next !== value) el.setAttribute(attr, next);
+    }
+    const style = el.getAttribute("style");
+    if (style) el.setAttribute("style", rewriteCss(style));
+  }
+  doc.querySelectorAll("style").forEach((s) => {
+    s.textContent = rewriteCss(s.textContent ?? "");
+  });
+  doc.querySelectorAll("a[href], area[href]").forEach((a) => {
+    a.setAttribute("rel", "noopener noreferrer");
+  });
+
+  const head = doc.head;
+  const add = (tag: string, attrs: Record<string, string>, text?: string) => {
+    const el = doc.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text) el.textContent = text;
+    return el;
+  };
+  head.prepend(
+    add("meta", {
+      "http-equiv": "Content-Security-Policy",
+      content: opts.allowRemote ? CSP_ALLOWED : CSP_BLOCKED,
+    }),
+    add("meta", { name: "referrer", content: "no-referrer" }),
+    add("base", { target: "_blank" }),
+    add("style", {}, BASE_STYLE),
+  );
+
+  return {
+    doc: `<!doctype html>${doc.documentElement.outerHTML}`,
+    blockedCount,
+  };
+}
