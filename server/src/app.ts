@@ -295,8 +295,15 @@ export function createApp({
     if ("error" in result) return c.json({ error: result.error }, 400);
     return c.json(result);
   });
-  api.post("/threads/:id/archive", async (c) => {
-    await gmail.modifyThreadLabels(c.req.param("id"), [], ["INBOX"]);
+  const threadActions: Record<string, [add: string[], remove: string[]]> = {
+    archive: [[], ["INBOX"]],
+    read: [[], ["UNREAD"]],
+    unread: [["UNREAD"], []],
+  };
+  api.post("/threads/:id/:action", async (c) => {
+    const change = threadActions[c.req.param("action")];
+    if (!change) return c.json({ error: "not found" }, 404);
+    await gmail.modifyThreadLabels(c.req.param("id"), ...change);
     return c.body(null, 204);
   });
   api.get("/messages/:id/attachments/:attachmentId/image", async (c) => {

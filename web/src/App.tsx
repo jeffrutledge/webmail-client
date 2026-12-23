@@ -64,6 +64,7 @@ const HELP: [string, string][] = [
   ["c", "Compose"],
   ["r / a / f", "Reply / reply all / forward"],
   ["e", "Archive"],
+  ["I / U", "Mark read / unread (opening a thread marks it read)"],
   ["L", "Edit labels"],
   ["/", "Search (Gmail search syntax)"],
   ["\\fl", "Go to a label (fuzzy finder)"],
@@ -288,6 +289,55 @@ export function App() {
     [labels],
   );
 
+  /** Marks a thread read or unread, locally at once and then in Gmail. */
+  const markRead = useCallback(
+    (threadId: string, unread: boolean) => {
+      const apply = (unread: boolean) => {
+        const relabel = (labelIds: string[]) =>
+          unread
+            ? [...new Set([...labelIds, "UNREAD"])]
+            : labelIds.filter((l) => l !== "UNREAD");
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId
+              ? { ...t, unread, labelIds: relabel(t.labelIds) }
+              : t,
+          ),
+        );
+        setDetails((prev) => {
+          const d = prev[threadId];
+          if (!d) return prev;
+          const messages = d.messages.map((m) => ({
+            ...m,
+            labelIds: relabel(m.labelIds),
+          }));
+          return { ...prev, [threadId]: { ...d, messages } };
+        });
+      };
+      apply(unread);
+      api
+        .threadAction(threadId, unread ? "unread" : "read")
+        .catch((err: unknown) => {
+          apply(!unread);
+          fail(err);
+        });
+    },
+    [fail],
+  );
+
+  const openedUnread =
+    pane > 0 && selectedThread?.unread ? selectedThread.id : undefined;
+  const autoRead = useRef<string>(undefined);
+  useEffect(() => {
+    if (pane === 0) {
+      autoRead.current = undefined;
+      return;
+    }
+    if (!openedUnread || autoRead.current === openedUnread) return;
+    autoRead.current = openedUnread;
+    markRead(openedUnread, false);
+  }, [pane, openedUnread, markRead]);
+
   /** Updates a thread's labels, dropping it from a label view it no longer belongs to. */
   const applyLabels = useCallback((threadId: string, labelIds: string[]) => {
     const view = viewRef.current;
@@ -361,7 +411,7 @@ export function App() {
         thread.labelIds.filter((l) => l !== "INBOX"),
       );
       setNotice("Archived");
-      api.archive(thread.id).catch((err: unknown) => {
+      api.threadAction(thread.id, "archive").catch((err: unknown) => {
         fail(err);
         if (viewRef.current !== view) return;
         setThreads((prev) =>
@@ -410,6 +460,16 @@ export function App() {
       a: () => reply("replyAll"),
       f: () => reply("forward"),
       e: archive,
+      I: () => {
+        const thread = live.current.threads[live.current.threadIdx];
+        if (thread) markRead(thread.id, false);
+      },
+      U: () => {
+        const thread = live.current.threads[live.current.threadIdx];
+        if (!thread) return;
+        markRead(thread.id, true);
+        setPane(0);
+      },
       L: editLabels,
       "/": () => {
         const { view } = live.current;

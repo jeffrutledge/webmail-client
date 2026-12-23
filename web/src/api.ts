@@ -75,8 +75,8 @@ export const api = {
       `/api/threads/${encodeURIComponent(id)}/labels`,
       { names },
     ),
-  archive: (id: string) =>
-    request<void>("POST", `/api/threads/${encodeURIComponent(id)}/archive`),
+  threadAction: (id: string, action: "archive" | "read" | "unread") =>
+    request<void>("POST", `/api/threads/${encodeURIComponent(id)}/${action}`),
   send: (msg: OutgoingMessage & { draftId?: string }) =>
     request<void>("POST", "/api/send", msg),
   logout: () => fetch("/auth/logout", { method: "POST" }),

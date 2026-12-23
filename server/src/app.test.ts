@@ -489,6 +489,22 @@ test("sets a thread's labels and archives", async () => {
     [],
     ["INBOX"],
   );
+
+  await req("/api/threads/t1/read", { method: "POST", headers });
+  expect(deps.gmail.modifyThreadLabels).toHaveBeenLastCalledWith(
+    "t1",
+    [],
+    ["UNREAD"],
+  );
+  await req("/api/threads/t1/unread", { method: "POST", headers });
+  expect(deps.gmail.modifyThreadLabels).toHaveBeenLastCalledWith(
+    "t1",
+    ["UNREAD"],
+    [],
+  );
+  expect(
+    (await req("/api/threads/t1/delete", { method: "POST", headers })).status,
+  ).toBe(404);
 });
 
 test("serves THEME_FILE as css without a session", async () => {
