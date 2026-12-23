@@ -1,38 +1,64 @@
-import type { Label, ThreadDetail, ThreadPage } from "./types.ts";
+import type {
+  Contact,
+  Label,
+  OutgoingMessage,
+  ThreadDetail,
+  ThreadPage,
+} from "./types.ts";
 
 export class AuthError extends Error {}
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+export type ThreadQuery = { labelId: string } | { q: string };
+
+async function request<T>(
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    ...(body === undefined
+      ? {}
+      : {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+  });
   if (res.status === 401) throw new AuthError();
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `${res.status} ${res.statusText}`);
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `${res.status} ${res.statusText}`);
   }
-  return (await res.json()) as T;
+  return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-async function send(method: "PUT" | "DELETE", path: string): Promise<void> {
-  const res = await fetch(path, { method });
-  if (res.status === 401) throw new AuthError();
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status}`);
-}
+const getJson = <T>(path: string) => request<T>("GET", path);
 
 const trustedSenderPath = (address: string) =>
   `/api/trusted-senders/${encodeURIComponent(address)}`;
+const draftPath = (id: string) => `/api/drafts/${encodeURIComponent(id)}`;
 
 export const api = {
   labels: () => getJson<Label[]>("/api/labels"),
-  threads: (labelId: string, pageToken?: string) => {
-    const params = new URLSearchParams({ labelId });
+  threads: (query: ThreadQuery, pageToken?: string) => {
+    const params = new URLSearchParams(query);
     if (pageToken) params.set("pageToken", pageToken);
     return getJson<ThreadPage>(`/api/threads?${params}`);
   },
   thread: (id: string) =>
     getJson<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`),
   trustedSenders: () => getJson<string[]>("/api/trusted-senders"),
-  trustSender: (address: string) => send("PUT", trustedSenderPath(address)),
+  trustSender: (address: string) =>
+    request<void>("PUT", trustedSenderPath(address)),
   untrustSender: (address: string) =>
-    send("DELETE", trustedSenderPath(address)),
+    request<void>("DELETE", trustedSenderPath(address)),
+  contacts: () => getJson<Contact[]>("/api/contacts"),
+  createDraft: (msg: OutgoingMessage) =>
+    request<{ id: string }>("POST", "/api/drafts", msg),
+  updateDraft: (id: string, msg: OutgoingMessage) =>
+    request<void>("PUT", draftPath(id), msg),
+  deleteDraft: (id: string) => request<void>("DELETE", draftPath(id)),
+  send: (msg: OutgoingMessage & { draftId?: string }) =>
+    request<void>("POST", "/api/send", msg),
   logout: () => fetch("/auth/logout", { method: "POST" }),
 };

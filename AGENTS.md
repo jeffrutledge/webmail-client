@@ -37,6 +37,7 @@ Make edits to this AGENTS.md file when:
 ### Hints
 
 - **Verifying UI changes**: agents can't complete Google OAuth, so run `npm run dev:demo` (fixture data, port 5173) and drive it with `playwright-core` using a nix Chromium: `executablePath` from `nix build nixpkgs#chromium --no-link --print-out-paths` + `/bin/chromium`. Playwright's downloaded browsers don't run on NixOS. Keep such scripts in the scratchpad, not the repo. Visiting `/auth/login` logs straight in. Demo thread 1 has inline and remote (`*.invalid`) images for testing blocking.
+- **Demo when the user's dev server is running**: `npm run dev:demo` fails if ports 5173/8787 are taken (Vite's port and proxy target are fixed). Instead `npm run build -w web`, then in `server/` run `DEMO=1 PORT=8797 APP_ORIGIN=http://localhost:8797 npx tsx src/index.ts` as a background task and drive `http://localhost:8797`. Stop it by its task id: a `pkill -f` pattern also matches the shell running it.
 - **Sandboxed message iframe**: scripts and timers never run inside it, so a Playwright `evaluate` in the frame that awaits a `setTimeout` hangs forever. Wait from the parent page instead.
 
 ## Style

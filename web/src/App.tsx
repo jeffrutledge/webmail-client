@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AuthError } from "./api.ts";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { api, AuthError, type ThreadQuery } from "./api.ts";
+import type { ComposeInit } from "./Compose.tsx";
 import { prepareEmail, textToHtml } from "./emailHtml.ts";
 import {
   decodeEntities,
@@ -9,16 +18,28 @@ import {
   formatFullDate,
   participants,
 } from "./format.ts";
+import { FuzzyPicker } from "./FuzzyPicker.tsx";
 import { eventToKey, KeySequencer } from "./keymap.ts";
+import { labelName, pickableLabels } from "./labels.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
 import type {
+  Contact,
   Label,
   MessageView,
   ThreadDetail,
   ThreadSummary,
 } from "./types.ts";
 
+const Compose = lazy(() =>
+  import("./Compose.tsx").then((m) => ({ default: m.Compose })),
+);
+
 type Pane = 0 | 1 | 2;
+type View = { kind: "label"; labelId: string } | { kind: "search"; q: string };
+
+const INBOX: View = { kind: "label", labelId: "INBOX" };
+const viewQuery = (v: View): ThreadQuery =>
+  v.kind === "label" ? { labelId: v.labelId } : { q: v.q };
 
 const clamp = (n: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, n));
@@ -33,6 +54,10 @@ const HELP: [string, string][] = [
   ["u", "Back to the thread list"],
   ["n / p", "Next / previous message in the thread"],
   ["gg / G", "First / last"],
+  ["c", "Compose"],
+  ["/", "Search (Gmail search syntax)"],
+  ["\\fl", "Go to a label (fuzzy finder)"],
+  ["gi", "Go to the inbox"],
   ["Ctrl-d / Ctrl-u", "Half page down / up"],
   ["\\i", "Show images in this message"],
   ["\\I", "Always / no longer show images from this sender"],
@@ -62,8 +87,14 @@ function renderMessage(message: MessageView, allowRemote: boolean) {
 export function App() {
   const [auth, setAuth] = useState<"loading" | "in" | "out">("loading");
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const [labels, setLabels] = useState<Label[]>([]);
-  const [labelId] = useState("INBOX");
+  const [view, setView] = useState<View>(INBOX);
+  const [loadingThreads, setLoadingThreads] = useState(true);
+  const [labelPicker, setLabelPicker] = useState(false);
+  const [search, setSearch] = useState<string>();
+  const [compose, setCompose] = useState<ComposeInit>();
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string>();
   const [loadingMore, setLoadingMore] = useState(false);
@@ -89,16 +120,48 @@ export function App() {
   }, [fail]);
 
   useEffect(() => {
-    Promise.all([api.labels(), api.threads(labelId)])
-      .then(([labels, page]) => {
-        setLabels(labels);
+    api.labels().then(setLabels).catch(fail);
+  }, [fail]);
+
+  useEffect(() => {
+    if (auth !== "in") return;
+    api
+      .contacts()
+      .then(setContacts)
+      .catch((err: unknown) => {
+        if (err instanceof AuthError) setAuth("out");
+      });
+  }, [auth]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  useEffect(() => {
+    let current = true;
+    setLoadingThreads(true);
+    setThreads([]);
+    setNextPageToken(undefined);
+    setThreadIdx(0);
+    setPane(0);
+    api
+      .threads(viewQuery(view))
+      .then((page) => {
+        if (!current) return;
         setThreads(page.threads);
         setNextPageToken(page.nextPageToken);
-        setThreadIdx(0);
         setAuth("in");
       })
-      .catch(fail);
-  }, [labelId, fail]);
+      .catch(fail)
+      .finally(() => current && setLoadingThreads(false));
+    return () => {
+      current = false;
+    };
+  }, [view, fail]);
 
   const selectedThread = threads[threadIdx];
   const selectedId = selectedThread?.id;
@@ -134,9 +197,11 @@ export function App() {
       return;
     }
     setLoadingMore(true);
+    const forView = view;
     api
-      .threads(labelId, nextPageToken)
+      .threads(viewQuery(view), nextPageToken)
       .then((page) => {
+        if (viewRef.current !== forView) return;
         setThreads((prev) => {
           const seen = new Set(prev.map((t) => t.id));
           return [...prev, ...page.threads.filter((t) => !seen.has(t.id))];
@@ -145,7 +210,7 @@ export function App() {
       })
       .catch(fail)
       .finally(() => setLoadingMore(false));
-  }, [threadIdx, threads.length, nextPageToken, loadingMore, labelId, fail]);
+  }, [threadIdx, threads.length, nextPageToken, loadingMore, view, fail]);
 
   useEffect(() => {
     document
@@ -165,8 +230,20 @@ export function App() {
     message,
     sender,
     trustedSenders,
+    view,
+    modal: false,
   });
-  live.current = { pane, threads, messages, message, sender, trustedSenders };
+  live.current = {
+    pane,
+    threads,
+    messages,
+    message,
+    sender,
+    trustedSenders,
+    view,
+    modal: labelPicker || search !== undefined || compose !== undefined,
+  };
+  const pickable = useMemo(() => pickableLabels(labels), [labels]);
 
   const { sequencer, actions } = useMemo(() => {
     const move = (delta: number) => {
@@ -243,6 +320,13 @@ export function App() {
       "<leader>I": toggleTrust,
       "?": () => setHelp((h) => !h),
       "<Esc>": () => setHelp(false),
+      c: () => setCompose({}),
+      "/": () => {
+        const { view } = live.current;
+        setSearch(view.kind === "search" ? view.q : "");
+      },
+      "<leader>fl": () => setLabelPicker(true),
+      gi: () => setView(INBOX),
     });
     return { sequencer, actions };
   }, [fail]);
@@ -250,6 +334,7 @@ export function App() {
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
       const target = e.target as Element | null;
+      if (live.current.modal) return;
       if (target?.closest?.("input, textarea, [contenteditable]")) return;
       const key = eventToKey(e);
       if (key && sequencer.feed(key)) e.preventDefault();
@@ -275,12 +360,49 @@ export function App() {
     );
   }
 
-  const labelName = labels.find((l) => l.id === labelId)?.name ?? labelId;
+  const title =
+    view.kind === "search"
+      ? `Search: ${view.q}`
+      : labelName(
+          labels.find((l) => l.id === view.labelId) ?? {
+            id: view.labelId,
+            name: view.labelId,
+            type: "system",
+          },
+        );
 
   return (
     <div className="app">
       <header className="topbar">
-        <span className="label-name">{labelName}</span>
+        {search === undefined ? (
+          <span className="label-name">{title}</span>
+        ) : (
+          <form
+            className="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const q = search.trim();
+              setSearch(undefined);
+              setView(q ? { kind: "search", q } : INBOX);
+            }}
+          >
+            <span>/</span>
+            <input
+              autoFocus
+              value={search}
+              placeholder="Search mail"
+              spellCheck={false}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSearch(undefined);
+                }
+              }}
+              onBlur={() => setSearch(undefined)}
+            />
+          </form>
+        )}
         <span className="hint">? for keys</span>
       </header>
       <main className="panes">
@@ -306,8 +428,10 @@ export function App() {
               <div className="snippet">{decodeEntities(t.snippet)}</div>
             </div>
           ))}
-          {loadingMore && <div className="empty">Loading…</div>}
-          {threads.length === 0 && (
+          {(loadingMore || loadingThreads) && (
+            <div className="empty">Loading…</div>
+          )}
+          {threads.length === 0 && !loadingThreads && (
             <div className="empty">No conversations</div>
           )}
         </section>
@@ -401,6 +525,34 @@ export function App() {
         <footer className="statusline" onClick={() => setError(undefined)}>
           {error}
         </footer>
+      )}
+      {notice && !error && (
+        <footer className="statusline notice">{notice}</footer>
+      )}
+      {labelPicker && (
+        <FuzzyPicker
+          items={pickable}
+          toText={labelName}
+          prompt="Label"
+          onClose={() => setLabelPicker(false)}
+          onPick={(l) => {
+            setLabelPicker(false);
+            setView({ kind: "label", labelId: l.id });
+          }}
+        />
+      )}
+      {compose && (
+        <Suspense>
+          <Compose
+            init={compose}
+            contacts={contacts}
+            onAuthError={() => setAuth("out")}
+            onClose={(n) => {
+              setCompose(undefined);
+              setNotice(n);
+            }}
+          />
+        </Suspense>
       )}
       {help && (
         <div className="overlay" onClick={() => setHelp(false)}>

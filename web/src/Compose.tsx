@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from "react";
+import { AddressInput } from "./AddressInput.tsx";
+import { api, AuthError } from "./api.ts";
+import { Editor, type EditorCommands } from "./Editor.tsx";
+import type { Contact, OutgoingMessage } from "./types.ts";
+
+export type ComposeInit = Partial<OutgoingMessage>;
+
+interface Props {
+  init: ComposeInit;
+  contacts: Contact[];
+  onClose: (notice?: string) => void;
+  onAuthError: () => void;
+}
+
+const AUTOSAVE_MS = 2000;
+
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
+const isBlank = (m: OutgoingMessage) =>
+  ![m.to, m.cc, m.bcc, m.subject, m.body].some((s) => s.trim());
+
+export function Compose({ init, contacts, onClose, onAuthError }: Props) {
+  const [to, setTo] = useState(init.to ?? "");
+  const [cc, setCc] = useState(init.cc ?? "");
+  const [bcc, setBcc] = useState(init.bcc ?? "");
+  const [subject, setSubject] = useState(init.subject ?? "");
+  const [status, setStatus] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  const fields = useRef({ to, cc, bcc, subject });
+  fields.current = { to, cc, bcc, subject };
+  const body = useRef(init.body ?? "");
+  const draftId = useRef<string>(undefined);
+  const version = useRef(0);
+  const savedVersion = useRef(0);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const done = useRef(false);
+
+  const message = (): OutgoingMessage => ({
+    ...fields.current,
+    body: body.current,
+    ...(init.threadId ? { threadId: init.threadId } : {}),
+    ...(init.inReplyTo ? { inReplyTo: init.inReplyTo } : {}),
+    ...(init.references ? { references: init.references } : {}),
+  });
+
+  const report = (prefix: string) => (err: unknown) => {
+    if (err instanceof AuthError) onAuthError();
+    else setStatus(`${prefix}: ${errorText(err)}`);
+  };
+
+  const save = (): Promise<void> => {
+    clearTimeout(timer.current);
+    const run = queue.current.then(async () => {
+      const v = version.current;
+      if (v === savedVersion.current) return;
+      const m = message();
+      if (!draftId.current && isBlank(m)) {
+        savedVersion.current = v;
+        return;
+      }
+      setStatus("Saving…");
+      if (draftId.current) await api.updateDraft(draftId.current, m);
+      else draftId.current = (await api.createDraft(m)).id;
+      savedVersion.current = v;
+      setStatus("Draft saved");
+    });
+    queue.current = run.catch(() => {});
+    return run;
+  };
+
+  const changed = () => {
+    if (done.current) return;
+    version.current++;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(
+      () => void save().catch(report("Save failed")),
+      AUTOSAVE_MS,
+    );
+  };
+
+  const finish = (notice?: string) => {
+    done.current = true;
+    clearTimeout(timer.current);
+    onClose(notice);
+  };
+
+  const send = async () => {
+    if (busy || done.current) return;
+    setBusy(true);
+    setStatus("Sending…");
+    clearTimeout(timer.current);
+    await queue.current;
+    try {
+      await api.send({
+        ...message(),
+        ...(draftId.current ? { draftId: draftId.current } : {}),
+      });
+      finish("Message sent");
+    } catch (err) {
+      report("Send failed")(err);
+      setBusy(false);
+    }
+  };
+
+  const close = async () => {
+    if (busy || done.current) return;
+    try {
+      await save();
+      finish(draftId.current ? "Draft saved" : undefined);
+    } catch (err) {
+      report("Save failed (:q! discards)")(err);
+    }
+  };
+
+  const discard = async () => {
+    if (busy || done.current) return;
+    setBusy(true);
+    clearTimeout(timer.current);
+    await queue.current;
+    const id = draftId.current;
+    if (id) await api.deleteDraft(id).catch(() => {});
+    finish(id ? "Draft discarded" : undefined);
+  };
+
+  const commands: EditorCommands = {
+    save: () => void save().catch(report("Save failed")),
+    quit: (force) => void (force ? discard() : close()),
+    saveAndQuit: () => void close(),
+  };
+
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      if (version.current !== savedVersion.current) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      clearTimeout(timer.current);
+    };
+  }, []);
+
+  const field =
+    (set: (v: string) => void) =>
+    (value: string): void => {
+      set(value);
+      changed();
+    };
+
+  return (
+    <div className="overlay compose-overlay">
+      <div
+        className="compose"
+        role="dialog"
+        aria-label="New message"
+        onKeyDownCapture={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            void send();
+          }
+        }}
+        onKeyDown={(e) => {
+          const inEditor = (e.target as Element).closest(".cm-editor");
+          if (e.key === "Escape" && !inEditor) {
+            e.preventDefault();
+            void close();
+          }
+        }}
+      >
+        <header className="compose-header">
+          <span>{subject.trim() || "New message"}</span>
+          <span className="compose-actions">
+            <button type="button" onClick={() => void discard()}>
+              Discard
+            </button>
+            <button type="button" onClick={() => void close()}>
+              Close
+            </button>
+          </span>
+        </header>
+        <AddressInput
+          label="To"
+          value={to}
+          onChange={field(setTo)}
+          contacts={contacts}
+          autoFocus={!init.to}
+        />
+        <AddressInput
+          label="Cc"
+          value={cc}
+          onChange={field(setCc)}
+          contacts={contacts}
+        />
+        <AddressInput
+          label="Bcc"
+          value={bcc}
+          onChange={field(setBcc)}
+          contacts={contacts}
+        />
+        <label className="compose-field">
+          <span>Subject</span>
+          <input
+            value={subject}
+            onChange={(e) => field(setSubject)(e.target.value)}
+          />
+        </label>
+        <Editor
+          initialDoc={body.current}
+          onChange={(doc) => {
+            body.current = doc;
+            changed();
+          }}
+          commands={commands}
+          autoFocus={!!init.to}
+          startInInsertMode={!!init.to}
+        />
+        <footer className="compose-footer">
+          <button
+            type="button"
+            className="send"
+            disabled={busy}
+            onClick={() => void send()}
+          >
+            Send <kbd>Ctrl-Enter</kbd>
+          </button>
+          <span className="compose-status">{status}</span>
+          <span className="hint">
+            <kbd>:w</kbd> save · <kbd>:q</kbd> close · <kbd>:q!</kbd> discard
+          </span>
+        </footer>
+      </div>
+    </div>
+  );
+}
