@@ -66,4 +66,4 @@ To run it as a home-manager service instead, see [`nixos-service.md`](nixos-serv
 
 ## Colors
 
-Every color is a CSS variable. To change them, copy [`theme-example.css`](theme-example.css), keep the variables you want to change, and set `THEME_FILE` to the copy's path. Reload the page after editing it. Put light-mode values in the plain `:root` block and dark-mode ones in the `@media (prefers-color-scheme: dark)` block.
+Every color is a CSS variable. To change them, copy [`theme-example.css`](theme-example.css), keep the variables you want to change, and set `THEME_FILE` to the copy's path. Reload the page after editing it. Email bodies are recolored with the theme too (the `--content-*` variables); `\t` toggles between that and each message's own colors. Put light-mode values in the plain `:root` block and dark-mode ones in the `@media (prefers-color-scheme: dark)` block.

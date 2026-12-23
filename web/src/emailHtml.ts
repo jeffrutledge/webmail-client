@@ -32,6 +32,50 @@ const URL_ATTRS = [
 ];
 const NAVIGATION_TAGS = new Set(["a", "area"]);
 
+export interface ContentColors {
+  bg: string;
+  fg: string;
+  link: string;
+  muted: string;
+  border: string;
+}
+
+const CONTENT_VARS: Record<keyof ContentColors, string> = {
+  bg: "--content-bg",
+  fg: "--content-fg",
+  link: "--content-link",
+  muted: "--content-muted",
+  border: "--content-border",
+};
+
+export function readContentColors(root: Element): ContentColors {
+  const style = getComputedStyle(root);
+  const read = (name: string) => style.getPropertyValue(name).trim();
+  return Object.fromEntries(
+    Object.entries(CONTENT_VARS).map(([k, v]) => [k, read(v)]),
+  ) as unknown as ContentColors;
+}
+
+/**
+ * Overrides an email's own colors with the theme's. The `:not(#id)` chain
+ * raises specificity above typical `!important` rules in email stylesheets.
+ */
+export function themedEmailCss(c: ContentColors): string {
+  const all = "body *:not(#_t1):not(#_t2)";
+  return `
+    html, body { background: ${c.bg} !important; color: ${c.fg} !important; }
+    ${all} {
+      background-color: transparent !important;
+      color: inherit !important;
+      border-color: ${c.border} !important;
+    }
+    a:not(#_t1):not(#_t2), a ${all} { color: ${c.link} !important; }
+    blockquote:not(#_t1):not(#_t2), .gmail_quote:not(#_t1):not(#_t2) {
+      color: ${c.muted} !important;
+    }
+  `;
+}
+
 type UrlKind = "cid" | "keep" | "remote" | "drop";
 
 function classify(url: string): UrlKind {

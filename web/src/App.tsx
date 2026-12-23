@@ -72,8 +72,11 @@ const HELP: [string, string][] = [
   ["Ctrl-d / Ctrl-u", "Half page down / up"],
   ["\\i", "Show images in this message"],
   ["\\I", "Always / no longer show images from this sender"],
+  ["\\t", "Toggle theme colors in messages / their own colors"],
   ["?", "Toggle this help"],
 ];
+
+const MESSAGE_THEME_KEY = "webmail.messageTheme";
 
 function renderMessage(message: MessageView, allowRemote: boolean) {
   const inline = new Map(
@@ -249,6 +252,13 @@ export function App() {
       ?.scrollIntoView({ block: "nearest" });
   }, [messageIdx, detail]);
 
+  const [themedMessages, setThemedMessages] = useState(
+    () => localStorage.getItem(MESSAGE_THEME_KEY) !== "off",
+  );
+  useEffect(() => {
+    localStorage.setItem(MESSAGE_THEME_KEY, themedMessages ? "on" : "off");
+  }, [themedMessages]);
+
   const live = useRef({
     pane,
     threads,
@@ -260,6 +270,7 @@ export function App() {
     me,
     threadIdx,
     labels,
+    themedMessages: true,
     modal: false,
   });
   live.current = {
@@ -273,6 +284,7 @@ export function App() {
     me,
     threadIdx,
     labels,
+    themedMessages,
     modal:
       labelPicker ||
       search !== undefined ||
@@ -441,6 +453,14 @@ export function App() {
       if (message) setCompose(replyInit(message, mode, me));
     };
 
+    const toggleMessageTheme = () => {
+      const next = !live.current.themedMessages;
+      setThemedMessages(next);
+      setNotice(
+        next ? "Messages in theme colors" : "Messages in their own colors",
+      );
+    };
+
     const actions = { showImages, toggleTrust };
     const sequencer = new KeySequencer({
       j: () => scroll(1),
@@ -453,6 +473,7 @@ export function App() {
       "<C-u>": () => half(-1),
       "<leader>i": showImages,
       "<leader>I": toggleTrust,
+      "<leader>t": toggleMessageTheme,
       "?": () => setHelp((h) => !h),
       "<Esc>": () => setHelp(false),
       c: () => setCompose({}),
@@ -674,6 +695,7 @@ export function App() {
                 <MessageFrame
                   ref={frame}
                   doc={prepared.doc}
+                  themed={themedMessages}
                   onKeyDown={handleKey}
                 />
               )}

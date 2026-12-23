@@ -15,6 +15,11 @@
   --error-bg: #b3261e;
   --error-fg: #ffffff;
   --message-bg: #ffffff;
+  --content-bg: var(--bg);
+  --content-fg: var(--fg);
+  --content-link: var(--accent);
+  --content-muted: var(--muted);
+  --content-border: var(--border);
   --overlay: rgb(0 0 0 / 40%);
   --shadow: rgb(0 0 0 / 30%);
   --cursor: var(--fg);
@@ -230,6 +235,10 @@ body {
   width: 100%;
   border: none;
   background: var(--message-bg);
+}
+
+.message-frame.themed {
+  background: var(--content-bg);
 }
 
 .statusline {

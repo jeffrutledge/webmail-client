@@ -5,6 +5,7 @@ import "./styles.css";
 
 // Loaded after the app's styles so the user's THEME_FILE overrides them.
 const theme = document.createElement("link");
+theme.id = "theme-css";
 theme.rel = "stylesheet";
 theme.href = "/theme.css";
 document.head.append(theme);

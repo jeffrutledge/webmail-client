@@ -1,4 +1,13 @@
-import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+} from "react";
+import { readContentColors, themedEmailCss } from "./emailHtml.ts";
+
+const THEME_STYLE_ID = "webmail-theme";
 
 export interface MessageFrameHandle {
   scrollBy(dy: number): void;
@@ -8,11 +17,13 @@ export interface MessageFrameHandle {
 
 interface Props {
   doc: string;
+  /** Recolor the message with the app theme. */
+  themed: boolean;
   onKeyDown: (e: KeyboardEvent) => void;
   ref?: Ref<MessageFrameHandle>;
 }
 
-export function MessageFrame({ doc, onKeyDown, ref }: Props) {
+export function MessageFrame({ doc, themed, onKeyDown, ref }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const keyHandler = useRef(onKeyDown);
   keyHandler.current = onKeyDown;
@@ -28,6 +39,28 @@ export function MessageFrame({ doc, onKeyDown, ref }: Props) {
     pageHeight: () => frame.current?.clientHeight ?? 0,
   }));
 
+  const themedRef = useRef(themed);
+  themedRef.current = themed;
+  const applyTheme = useCallback(() => {
+    const doc = frame.current?.contentDocument;
+    if (!doc?.head) return;
+    let style = doc.getElementById(THEME_STYLE_ID);
+    if (!themedRef.current) {
+      style?.remove();
+      return;
+    }
+    if (!style) {
+      style = doc.createElement("style");
+      style.id = THEME_STYLE_ID;
+      doc.head.append(style);
+    }
+    style.textContent = themedEmailCss(
+      readContentColors(document.documentElement),
+    );
+  }, []);
+
+  useEffect(applyTheme, [themed, applyTheme]);
+
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
@@ -35,15 +68,24 @@ export function MessageFrame({ doc, onKeyDown, ref }: Props) {
       el.contentDocument?.addEventListener("keydown", (e) =>
         keyHandler.current(e),
       );
+      applyTheme();
     };
     el.addEventListener("load", onLoad);
-    return () => el.removeEventListener("load", onLoad);
-  }, []);
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    dark.addEventListener("change", applyTheme);
+    const themeLink = document.getElementById("theme-css");
+    themeLink?.addEventListener("load", applyTheme);
+    return () => {
+      el.removeEventListener("load", onLoad);
+      dark.removeEventListener("change", applyTheme);
+      themeLink?.removeEventListener("load", applyTheme);
+    };
+  }, [applyTheme]);
 
   return (
     <iframe
       ref={frame}
-      className="message-frame"
+      className={themed ? "message-frame themed" : "message-frame"}
       title="Message body"
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       srcDoc={doc}

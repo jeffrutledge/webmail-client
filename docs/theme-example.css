@@ -25,6 +25,11 @@
   --error-bg: #b3261e;
   --error-fg: #ffffff;
   --message-bg: #ffffff;
+  --content-bg: var(--bg);
+  --content-fg: var(--fg);
+  --content-link: var(--accent);
+  --content-muted: var(--muted);
+  --content-border: var(--border);
   --overlay: rgb(0 0 0 / 40%);
   --shadow: rgb(0 0 0 / 30%);
   --cursor: var(--fg);
@@ -55,8 +60,12 @@
 
 /*
  * Notes:
- * --message-bg is the background behind email bodies. Most HTML email assumes
- *   a white page with dark text, so a dark value makes many messages unreadable.
+ * --content-* recolor email bodies: background, text, links, quoted text and
+ *   borders. They replace each message's own colors; images keep theirs.
+ *   \t switches to the messages' own colors.
+ * --message-bg is the background behind email bodies shown in their own
+ *   colors. Most HTML email assumes a white page with dark text, so a dark
+ *   value makes many of them unreadable.
  * --cursor colors the editor cursor, including vim's block cursor.
  * --syntax-* color Markdown in the compose editor: --syntax-markup is the
  *   punctuation (#, *, >, `), the others the text it marks up.
