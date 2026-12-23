@@ -22,9 +22,10 @@ test("prefers first html and text parts and collects attachments", () => {
         body: { size: 100, attachmentId: "att1" },
       },
       {
+        partId: "2",
         mimeType: "text/plain",
         filename: "notes.txt",
-        body: { size: 3, data: b64("nope") },
+        body: { size: 4, data: b64("nope") },
       },
     ],
   });
@@ -37,6 +38,12 @@ test("prefers first html and text parts and collects attachments", () => {
       size: 100,
       attachmentId: "att1",
       contentId: "img1@x",
+    },
+    {
+      filename: "notes.txt",
+      mimeType: "text/plain",
+      size: 4,
+      attachmentId: "part:2",
     },
   ]);
 });

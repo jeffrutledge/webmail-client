@@ -20,6 +20,25 @@ function decode(data: string, contentType: string): string {
   }
 }
 
+/**
+ * Gmail includes small attachments' bytes in the message instead of giving
+ * them an attachment id; those are addressed by part id with this prefix.
+ */
+export const PART_PREFIX = "part:";
+
+export function findPart(
+  part: GmailPart | undefined,
+  partId: string,
+): GmailPart | undefined {
+  if (!part) return undefined;
+  if (part.partId === partId) return part;
+  for (const child of part.parts ?? []) {
+    const found = findPart(child, partId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 export function parseBody(payload: GmailPart): {
   html?: string;
   text?: string;
@@ -48,6 +67,15 @@ export function parseBody(payload: GmailPart): {
     const isAttachment =
       !!part.filename ||
       /^attachment/i.test(header(part, "Content-Disposition"));
+    if (isAttachment && part.body?.data && part.partId) {
+      attachments.push({
+        filename: part.filename ?? "",
+        mimeType: part.mimeType,
+        size: part.body.size,
+        attachmentId: `${PART_PREFIX}${part.partId}`,
+      });
+      return;
+    }
     if (isAttachment || !part.body?.data) return;
     const contentType = header(part, "Content-Type");
     if (part.mimeType === "text/html" && html === undefined) {

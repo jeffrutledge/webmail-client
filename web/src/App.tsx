@@ -10,6 +10,7 @@ import {
 import { api, AuthError, type ThreadQuery } from "./api.ts";
 import type { ComposeInit } from "./Compose.tsx";
 import { prepareEmail, textToHtml } from "./emailHtml.ts";
+import { attachmentUrl, formatSize, listedAttachments } from "./attachments.ts";
 import {
   decodeEntities,
   displayName,
@@ -201,6 +202,10 @@ export function App() {
   const senderTrusted = trustedSenders.has(sender);
   const allowRemote =
     !!message && (senderTrusted || shownImages.has(message.id));
+  const attachments = useMemo(
+    () => (message ? listedAttachments(message) : []),
+    [message],
+  );
   const prepared = useMemo(
     () => (message ? renderMessage(message, allowRemote) : undefined),
     [message, allowRemote],
@@ -668,15 +673,20 @@ export function App() {
                   <dt>Date</dt>
                   <dd>{formatFullDate(message.date)}</dd>
                 </dl>
-                {message.attachments.some((a) => !a.contentId) && (
+                {attachments.length > 0 && (
                   <ul className="attachments">
-                    {message.attachments
-                      .filter((a) => !a.contentId)
-                      .map((a) => (
-                        <li key={a.attachmentId}>
+                    {attachments.map((a) => (
+                      <li key={a.attachmentId}>
+                        <a
+                          href={attachmentUrl(message.id, a)}
+                          download={a.filename || "attachment"}
+                          title={`Download ${a.filename || a.mimeType}`}
+                        >
                           📎 {a.filename || a.mimeType}
-                        </li>
-                      ))}
+                          <span className="size">{formatSize(a.size)}</span>
+                        </a>
+                      </li>
+                    ))}
                   </ul>
                 )}
               </div>

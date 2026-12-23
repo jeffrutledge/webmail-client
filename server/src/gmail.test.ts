@@ -106,3 +106,37 @@ test("reuses thread summaries until their historyId changes", async () => {
   expect(second.threads.map((t) => t.subject)).toEqual(["a v1", "b v2"]);
   expect(fetched).toEqual(["a", "b", "b"]);
 });
+
+test("fetches attachments by id, or from the message by part id", async () => {
+  const auth = fakeAuth((url) => {
+    if (url.pathname.endsWith("/attachments/big")) {
+      return { data: Buffer.from("large").toString("base64url") };
+    }
+    return {
+      id: "m1",
+      threadId: "t1",
+      payload: {
+        mimeType: "multipart/mixed",
+        parts: [
+          { partId: "0", mimeType: "text/plain", body: { size: 1, data: "" } },
+          {
+            partId: "1",
+            mimeType: "text/plain",
+            filename: "a.txt",
+            body: { size: 5, data: Buffer.from("small").toString("base64url") },
+          },
+        ],
+      },
+    };
+  });
+  const gmail = new Gmail(auth, 1);
+  expect(Buffer.from(await gmail.attachment("m1", "big")).toString()).toBe(
+    "large",
+  );
+  expect(Buffer.from(await gmail.attachment("m1", "part:1")).toString()).toBe(
+    "small",
+  );
+  await expect(gmail.attachment("m1", "part:9")).rejects.toMatchObject({
+    response: { status: 404 },
+  });
+});

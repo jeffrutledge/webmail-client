@@ -42,6 +42,17 @@ function normalizeAddress(raw: string): string | undefined {
     : undefined;
 }
 
+/** RFC 6266 header that makes the browser save the file instead of rendering it. */
+export function attachmentDisposition(name: string): string {
+  const clean = name.replace(/[\x00-\x1f\x7f/\\]/g, "").trim() || "attachment";
+  const ascii = clean.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
+  const encoded = encodeURIComponent(clean).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 function statusOf(err: unknown): number | undefined {
   const e = err as { status?: number; response?: { status?: number } };
   return e?.response?.status ?? e?.status;
@@ -305,6 +316,19 @@ export function createApp({
     if (!change) return c.json({ error: "not found" }, 404);
     await gmail.modifyThreadLabels(c.req.param("id"), ...change);
     return c.body(null, 204);
+  });
+  api.get("/messages/:id/attachments/:attachmentId", async (c) => {
+    const bytes = await gmail.attachment(
+      c.req.param("id"),
+      c.req.param("attachmentId"),
+    );
+    return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": attachmentDisposition(c.req.query("name") ?? ""),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, max-age=86400",
+    });
   });
   api.get("/messages/:id/attachments/:attachmentId/image", async (c) => {
     const bytes = await gmail.attachment(

@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
-import { createApp, type Deps } from "./app.js";
+import { attachmentDisposition, createApp, type Deps } from "./app.js";
 import { GMAIL_SCOPE } from "./auth.js";
 import { Store } from "./store.js";
 import { stateTrustedSenders } from "./trustedSenders.js";
@@ -201,6 +201,38 @@ test("serves inline images only when the bytes are a raster image", async () => 
     new TextEncoder().encode("<html><script>alert(1)</script>"),
   );
   expect((await req(url, { headers })).status).toBe(415);
+});
+
+test("serves attachments as downloads", async () => {
+  const { session } = await login();
+  const headers = { cookie: `session=${session}` };
+  vi.mocked(deps.gmail.attachment).mockResolvedValueOnce(
+    new TextEncoder().encode("<html><script>alert(1)</script>"),
+  );
+  const res = await req(
+    `/api/messages/m1/attachments/a1?name=${encodeURIComponent("rëport (1).html")}`,
+    { headers },
+  );
+  expect(res.status).toBe(200);
+  expect(deps.gmail.attachment).toHaveBeenCalledWith("m1", "a1");
+  expect(res.headers.get("content-type")).toBe("application/octet-stream");
+  expect(res.headers.get("content-disposition")).toBe(
+    `attachment; filename="r_port (1).html"; filename*=UTF-8''r%C3%ABport%20%281%29.html`,
+  );
+  expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(await res.text()).toBe("<html><script>alert(1)</script>");
+  expect((await req("/api/messages/m1/attachments/a1?name=x", {})).status).toBe(
+    401,
+  );
+});
+
+test("attachment names cannot break the header or pick a path", () => {
+  expect(attachmentDisposition('../a"b\r\nX: y.txt')).toBe(
+    `attachment; filename="..a'bX: y.txt"; filename*=UTF-8''..a%22bX%3A%20y.txt`,
+  );
+  expect(attachmentDisposition("")).toBe(
+    `attachment; filename="attachment"; filename*=UTF-8''attachment`,
+  );
 });
 
 test("trusted image senders persist in the store", async () => {

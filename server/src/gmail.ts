@@ -8,7 +8,12 @@ import type {
   ThreadSummary,
 } from "./api-types.js";
 import type { GmailLabel, GmailMessage, GmailThread } from "./gmail-types.js";
-import { toMessageView, toThreadSummary } from "./mime.js";
+import {
+  findPart,
+  PART_PREFIX,
+  toMessageView,
+  toThreadSummary,
+} from "./mime.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const UPLOAD_BASE = "https://gmail.googleapis.com/upload/gmail/v1/users/me";
@@ -228,6 +233,22 @@ export class Gmail implements GmailApi {
   }
 
   async attachment(messageId: string, attachmentId: string) {
+    if (attachmentId.startsWith(PART_PREFIX)) {
+      const message = await this.get<GmailMessage>(
+        `/messages/${encodeURIComponent(messageId)}`,
+        [["format", "full"]],
+      );
+      const data = findPart(
+        message.payload,
+        attachmentId.slice(PART_PREFIX.length),
+      )?.body?.data;
+      if (data === undefined) {
+        throw Object.assign(new Error("attachment not found"), {
+          response: { status: 404 },
+        });
+      }
+      return Buffer.from(data, "base64url");
+    }
     const res = await this.get<{ data: string }>(
       `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
     );

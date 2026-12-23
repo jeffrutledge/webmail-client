@@ -131,6 +131,13 @@ function buildThread(i: number): ThreadDetail {
                 attachmentId: "logo",
                 contentId: "logo@demo",
               },
+              {
+                filename: "notes.txt",
+                mimeType: "text/plain",
+                size: 26,
+                attachmentId: "part:3",
+                contentId: "notes@demo",
+              },
             ]
           : i % 5 === 0
             ? [
@@ -229,8 +236,9 @@ export class DemoGmail implements GmailApi {
     return { email: "me@example.com" };
   }
 
-  async attachment(): Promise<Uint8Array> {
-    return INLINE_LOGO;
+  async attachment(_messageId: string, id: string): Promise<Uint8Array> {
+    if (id === "logo") return INLINE_LOGO;
+    return new TextEncoder().encode(`demo attachment ${id}\n`);
   }
 
   async messageHeaders(q: string, max: number) {
