@@ -237,6 +237,8 @@ export function Compose({ init, contacts, onClose, onAuthError }: Props) {
             changed();
           }}
           commands={commands}
+          markdown
+          placeholder="Write in Markdown. :w saves, :q closes, Ctrl-Enter sends"
           autoFocus={!!init.to}
           startInInsertMode={!!init.to}
         />

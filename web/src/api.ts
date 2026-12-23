@@ -69,6 +69,14 @@ export const api = {
   updateDraft: (id: string, msg: OutgoingMessage) =>
     request<void>("PUT", draftPath(id), msg),
   deleteDraft: (id: string) => request<void>("DELETE", draftPath(id)),
+  setThreadLabels: (id: string, names: string[]) =>
+    request<{ labelIds: string[]; created: Label[] }>(
+      "PUT",
+      `/api/threads/${encodeURIComponent(id)}/labels`,
+      { names },
+    ),
+  archive: (id: string) =>
+    request<void>("POST", `/api/threads/${encodeURIComponent(id)}/archive`),
   send: (msg: OutgoingMessage & { draftId?: string }) =>
     request<void>("POST", "/api/send", msg),
   logout: () => fetch("/auth/logout", { method: "POST" }),

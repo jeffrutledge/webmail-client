@@ -34,6 +34,15 @@ import type {
 const Compose = lazy(() =>
   import("./Compose.tsx").then((m) => ({ default: m.Compose })),
 );
+const LabelEditor = lazy(() =>
+  import("./LabelEditor.tsx").then((m) => ({ default: m.LabelEditor })),
+);
+
+interface LabelEdit {
+  threadId: string;
+  subject: string;
+  current: string[];
+}
 
 type Pane = 0 | 1 | 2;
 type View = { kind: "label"; labelId: string } | { kind: "search"; q: string };
@@ -51,12 +60,11 @@ const cls = (...names: (string | false | undefined)[]) =>
 const HELP: [string, string][] = [
   ["j / k", "Down / up in the focused panel (scrolls the message)"],
   ["h / l", "Focus the panel to the left / right"],
-  ["Enter / o", "Open: focus the next panel"],
-  ["u", "Back to the thread list"],
-  ["n / p", "Next / previous message in the thread"],
   ["gg / G", "First / last"],
   ["c", "Compose"],
-  ["r / R / f", "Reply all / reply to sender / forward"],
+  ["r / a / f", "Reply / reply all / forward"],
+  ["e", "Archive"],
+  ["L", "Edit labels"],
   ["/", "Search (Gmail search syntax)"],
   ["\\fl", "Go to a label (fuzzy finder)"],
   ["gi", "Go to the inbox"],
@@ -96,6 +104,7 @@ export function App() {
   const [labelPicker, setLabelPicker] = useState(false);
   const [search, setSearch] = useState<string>();
   const [compose, setCompose] = useState<ComposeInit>();
+  const [labelEdit, setLabelEdit] = useState<LabelEdit>();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [me, setMe] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -248,6 +257,8 @@ export function App() {
     trustedSenders,
     view,
     me,
+    threadIdx,
+    labels,
     modal: false,
   });
   live.current = {
@@ -259,9 +270,36 @@ export function App() {
     trustedSenders,
     view,
     me,
-    modal: labelPicker || search !== undefined || compose !== undefined,
+    threadIdx,
+    labels,
+    modal:
+      labelPicker ||
+      search !== undefined ||
+      compose !== undefined ||
+      labelEdit !== undefined,
   };
   const pickable = useMemo(() => pickableLabels(labels), [labels]);
+  const userLabelNames = useMemo(
+    () =>
+      labels
+        .filter((l) => l.type === "user")
+        .map((l) => l.name)
+        .sort((a, b) => a.localeCompare(b)),
+    [labels],
+  );
+
+  /** Updates a thread's labels, dropping it from a label view it no longer belongs to. */
+  const applyLabels = useCallback((threadId: string, labelIds: string[]) => {
+    const view = viewRef.current;
+    const keep = view.kind !== "label" || labelIds.includes(view.labelId);
+    setThreads((prev) => {
+      const next = keep
+        ? prev.map((t) => (t.id === threadId ? { ...t, labelIds } : t))
+        : prev.filter((t) => t.id !== threadId);
+      setThreadIdx((i) => clamp(i, 0, Math.max(0, next.length - 1)));
+      return next;
+    });
+  }, []);
 
   const { sequencer, actions } = useMemo(() => {
     const move = (delta: number) => {
@@ -290,10 +328,6 @@ export function App() {
         setThreadIdx(where === "top" ? 0 : threads.length - 1);
       else setMessageIdx(where === "top" ? 0 : messages.length - 1);
     };
-    const nextMessage = (delta: number) =>
-      setMessageIdx((i) =>
-        clamp(i + delta, 0, live.current.messages.length - 1),
-      );
     const showImages = () => {
       const id = live.current.message?.id;
       if (id) setShownImages((prev) => new Set(prev).add(id));
@@ -318,6 +352,40 @@ export function App() {
       );
     };
     const right = () => setPane((p) => Math.min(2, p + 1) as Pane);
+    const archive = () => {
+      const { threads, threadIdx, view } = live.current;
+      const thread = threads[threadIdx];
+      if (!thread) return;
+      applyLabels(
+        thread.id,
+        thread.labelIds.filter((l) => l !== "INBOX"),
+      );
+      setNotice("Archived");
+      api.archive(thread.id).catch((err: unknown) => {
+        fail(err);
+        if (viewRef.current !== view) return;
+        setThreads((prev) =>
+          prev.some((t) => t.id === thread.id)
+            ? prev
+            : [...prev.slice(0, threadIdx), thread, ...prev.slice(threadIdx)],
+        );
+      });
+    };
+    const editLabels = () => {
+      const { threads, threadIdx, labels } = live.current;
+      const thread = threads[threadIdx];
+      if (!thread) return;
+      const user = new Map(
+        labels.filter((l) => l.type === "user").map((l) => [l.id, l.name]),
+      );
+      setLabelEdit({
+        threadId: thread.id,
+        subject: thread.subject,
+        current: thread.labelIds
+          .flatMap((id) => user.get(id) ?? [])
+          .sort((a, b) => a.localeCompare(b)),
+      });
+    };
     const reply = (mode: ReplyMode) => {
       const { message, me } = live.current;
       if (message) setCompose(replyInit(message, mode, me));
@@ -329,11 +397,6 @@ export function App() {
       k: () => scroll(-1),
       h: () => setPane((p) => Math.max(0, p - 1) as Pane),
       l: right,
-      "<Enter>": right,
-      o: right,
-      u: () => setPane(0),
-      n: () => nextMessage(1),
-      p: () => nextMessage(-1),
       gg: () => jump("top"),
       G: () => jump("bottom"),
       "<C-d>": () => half(1),
@@ -343,9 +406,11 @@ export function App() {
       "?": () => setHelp((h) => !h),
       "<Esc>": () => setHelp(false),
       c: () => setCompose({}),
-      r: () => reply("replyAll"),
-      R: () => reply("reply"),
+      r: () => reply("reply"),
+      a: () => reply("replyAll"),
       f: () => reply("forward"),
+      e: archive,
+      L: editLabels,
       "/": () => {
         const { view } = live.current;
         setSearch(view.kind === "search" ? view.q : "");
@@ -465,6 +530,16 @@ export function App() {
           {selectedThread && (
             <h2 className="thread-subject">
               {selectedThread.subject || "(no subject)"}
+              {selectedThread.labelIds
+                .flatMap((id) => {
+                  const l = labels.find((x) => x.id === id);
+                  return l?.type === "user" ? [l] : [];
+                })
+                .map((l) => (
+                  <span key={l.id} className="chip">
+                    {l.name}
+                  </span>
+                ))}
             </h2>
           )}
           {selectedThread && !detail && <div className="empty">Loading…</div>}
@@ -565,6 +640,35 @@ export function App() {
             setView({ kind: "label", labelId: l.id });
           }}
         />
+      )}
+      {labelEdit && (
+        <Suspense>
+          <LabelEditor
+            subject={labelEdit.subject}
+            current={labelEdit.current}
+            available={userLabelNames}
+            onClose={() => setLabelEdit(undefined)}
+            onSave={async (names) => {
+              try {
+                const result = await api.setThreadLabels(
+                  labelEdit.threadId,
+                  names,
+                );
+                setLabels((prev) => [...prev, ...result.created]);
+                applyLabels(labelEdit.threadId, result.labelIds);
+                setLabelEdit(undefined);
+                setNotice(
+                  result.created.length
+                    ? `Labels updated; created ${result.created.map((l) => l.name).join(", ")}`
+                    : "Labels updated",
+                );
+              } catch (err) {
+                if (err instanceof AuthError) setAuth("out");
+                throw err;
+              }
+            }}
+          />
+        </Suspense>
       )}
       {compose && (
         <Suspense>

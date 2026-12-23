@@ -99,7 +99,7 @@ function buildThread(i: number): ThreadDetail {
       id: `${id}-m${j}`,
       threadId: id,
       labelIds: [
-        "INBOX",
+        ...(from === ME ? ["SENT"] : ["INBOX"]),
         ...(i % 3 === 0 && j === count - 1 ? ["UNREAD"] : []),
         ...LABELS.flatMap((l, k) =>
           l.type === "user" && i % (k + 2) === 0 ? [l.id] : [],
@@ -150,7 +150,6 @@ function buildThread(i: number): ThreadDetail {
 const THREADS = Array.from({ length: THREAD_COUNT }, (_, i) => buildThread(i));
 
 function inLabel(t: ThreadDetail, labelId: string): boolean {
-  if (labelId === "SENT") return t.messages.some((m) => m.from === ME);
   return t.messages.some((m) => m.labelIds.includes(labelId));
 }
 

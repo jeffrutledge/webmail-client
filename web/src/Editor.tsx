@@ -4,7 +4,7 @@ import {
   defaultHighlightStyle,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -60,10 +60,21 @@ const theme = EditorView.theme({
 
 interface Props {
   initialDoc: string;
-  onChange: (doc: string) => void;
+  onChange?: (doc: string) => void;
   commands: EditorCommands;
   autoFocus?: boolean;
   startInInsertMode?: boolean;
+  cursorAtEnd?: boolean;
+  markdown?: boolean;
+  placeholder?: string;
+  extensions?: Extension[];
+  /** Esc pressed while vim is already in normal mode. */
+  onNormalEscape?: () => void;
+}
+
+interface VimState {
+  insertMode?: boolean;
+  visualMode?: boolean;
 }
 
 export function Editor({
@@ -72,12 +83,20 @@ export function Editor({
   commands,
   autoFocus,
   startInInsertMode,
+  cursorAtEnd,
+  markdown: useMarkdown,
+  placeholder: placeholderText,
+  extensions = [],
+  onNormalEscape,
 }: Props) {
   const parent = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView>(undefined);
   const changeHandler = useRef(onChange);
   changeHandler.current = onChange;
   const commandsRef = useRef(commands);
   commandsRef.current = commands;
+  const escapeHandler = useRef(onNormalEscape);
+  escapeHandler.current = onNormalEscape;
 
   useEffect(() => {
     defineExCommands();
@@ -87,41 +106,60 @@ export function Editor({
       saveAndQuit: () => commandsRef.current.saveAndQuit(),
     };
     active = proxy;
-    const view = new EditorView({
+    const editor = new EditorView({
       parent: parent.current!,
       state: EditorState.create({
         doc: initialDoc,
+        selection: { anchor: cursorAtEnd ? initialDoc.length : 0 },
         extensions: [
+          ...extensions,
           vim(),
           history(),
           drawSelection(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
-          markdown({ addKeymap: false }),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          ...(useMarkdown
+            ? [
+                markdown({ addKeymap: false }),
+                syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+              ]
+            : []),
           EditorView.lineWrapping,
-          placeholder(
-            "Write in Markdown. :w saves, :q closes, Ctrl-Enter sends",
-          ),
+          ...(placeholderText ? [placeholder(placeholderText)] : []),
           theme,
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) changeHandler.current(u.state.doc.toString());
+            if (u.docChanged) changeHandler.current?.(u.state.doc.toString());
           }),
         ],
       }),
     });
+    view.current = editor;
     if (autoFocus) {
-      view.focus();
+      editor.focus();
       if (startInInsertMode) {
-        const cm = getCM(view);
+        const cm = getCM(editor);
         if (cm) Vim.handleKey(cm, "i", "user");
       }
     }
     return () => {
       if (active === proxy) active = undefined;
-      view.destroy();
+      view.current = undefined;
+      editor.destroy();
     };
-    // Uncontrolled: initialDoc only seeds the editor.
+    // Uncontrolled: initialDoc and extensions only seed the editor.
   }, []);
 
-  return <div className="editor" ref={parent} />;
+  const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    if (e.key !== "Escape" || !escapeHandler.current || !view.current) return;
+    if ((e.target as Element).closest(".cm-panels")) return;
+    const vimState = (getCM(view.current)?.state as { vim?: VimState })?.vim;
+    if (vimState && !vimState.insertMode && !vimState.visualMode) {
+      e.preventDefault();
+      e.stopPropagation();
+      escapeHandler.current();
+    }
+  };
+
+  return (
+    <div className="editor" ref={parent} onKeyDownCapture={onKeyDownCapture} />
+  );
 }

@@ -508,3 +508,38 @@ mark {
   padding: 0 10px;
   font-size: 12px;
 }
+
+.chip {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--selected-dim);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.labels-pane {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 90vw);
+  height: min(420px, 60vh);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+  overflow: hidden;
+}
+
+.cm-tooltip-autocomplete {
+  border: 1px solid var(--border) !important;
+  border-radius: 6px;
+  background: var(--bg) !important;
+  color: var(--fg);
+}
+
+.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--selected) !important;
+  color: var(--fg) !important;
+}
