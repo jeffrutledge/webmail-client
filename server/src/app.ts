@@ -166,9 +166,9 @@ export function createApp({
 
   api.get("/contacts", async (c) => c.json(await contacts.list()));
 
-  const outgoing = async (c: Context) => {
+  const outgoing = async (c: Context, strict = false) => {
     const body: unknown = await c.req.json().catch(() => undefined);
-    const msg = parseOutgoing(body);
+    const msg = parseOutgoing(body, { strict });
     if (typeof msg === "string") return { error: msg } as const;
     const draftId = (body as { draftId?: unknown }).draftId;
     return {
@@ -195,7 +195,7 @@ export function createApp({
     return c.body(null, 204);
   });
   composeRoutes.post("/send", async (c) => {
-    const o = await outgoing(c);
+    const o = await outgoing(c, true);
     if ("error" in o) return c.json({ error: o.error }, 400);
     if (!o.msg.to.trim() && !o.msg.cc.trim() && !o.msg.bcc.trim()) {
       return c.json({ error: "Add at least one recipient" }, 400);

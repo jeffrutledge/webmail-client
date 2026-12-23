@@ -22,6 +22,17 @@ test("validates outgoing messages", () => {
     "Invalid address: bogus",
   );
   expect(parseOutgoing({ to: "a@b.co" })).toEqual({ ...base, to: "a@b.co" });
+  expect(parseOutgoing({ to: "a@b.co, ad" }, { strict: false })).toEqual({
+    ...base,
+    to: "a@b.co, ad",
+  });
+});
+
+test("keeps half-typed addresses in drafts", () => {
+  const mime = buildMime({ ...base, to: "a@b.co, Zoë" }, "B");
+  expect(mime).toContain(
+    `To: a@b.co, =?UTF-8?B?${Buffer.from("Zoë").toString("base64")}?=`,
+  );
 });
 
 test("renders markdown to styled html", () => {

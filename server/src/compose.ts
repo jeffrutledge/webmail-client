@@ -12,8 +12,14 @@ function str(v: unknown, max: number): string | undefined {
   return typeof v === "string" && v.length <= max ? v : undefined;
 }
 
-/** Validates an outgoing message from a request body; returns an error message if invalid. */
-export function parseOutgoing(input: unknown): OutgoingMessage | string {
+/**
+ * Validates an outgoing message from a request body; returns an error message if invalid.
+ * Drafts may hold half-typed addresses, so `strict` (address checking) is for sending.
+ */
+export function parseOutgoing(
+  input: unknown,
+  { strict = true } = {},
+): OutgoingMessage | string {
   if (typeof input !== "object" || input === null) return "invalid body";
   const o = input as Record<string, unknown>;
   const fields = {
@@ -30,7 +36,7 @@ export function parseOutgoing(input: unknown): OutgoingMessage | string {
     if (v === undefined) return `invalid ${k}`;
   }
   const msg = fields as Required<{ [K in keyof typeof fields]: string }>;
-  for (const field of ["to", "cc", "bcc"] as const) {
+  for (const field of strict ? (["to", "cc", "bcc"] as const) : []) {
     for (const part of splitAddressList(msg[field])) {
       if (!parseAddress(part)) return `Invalid address: ${part}`;
     }
@@ -107,7 +113,8 @@ export function encodeHeaderText(text: string): string {
 function encodeAddressList(list: string): string {
   return splitAddressList(list)
     .map((part) => {
-      const a = parseAddress(part)!;
+      const a = parseAddress(part);
+      if (!a) return encodeHeaderText(part);
       const formatted = formatAddress(a);
       return /^[\x20-\x7e]*$/.test(formatted)
         ? formatted

@@ -256,6 +256,12 @@ test("drafts and send build a MIME message for Gmail", async () => {
     body: JSON.stringify(message),
   });
   expect(await created.json()).toEqual({ id: "d1" });
+  const partial = await req("/api/drafts/d1", {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ ...message, to: "ad" }),
+  });
+  expect(partial.status).toBe(204);
   const raw = vi.mocked(deps.gmail.createDraft).mock.calls[0]![0];
   expect(decode(raw)).toContain("To: Ada <ada@example.com>");
 

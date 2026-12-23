@@ -180,6 +180,7 @@ export const demoPeople: PeopleApi = {
 
 export class DemoGmail implements GmailApi {
   private drafts = new Map<string, string>();
+  private draftCount = 0;
 
   async labels(): Promise<Label[]> {
     return LABELS;
@@ -234,7 +235,7 @@ export class DemoGmail implements GmailApi {
   }
 
   async createDraft(raw: string) {
-    const id = `demo-draft-${this.drafts.size + 1}`;
+    const id = `demo-draft-${++this.draftCount}`;
     this.drafts.set(id, raw);
     console.log(`demo: created ${id}`);
     return { id };
