@@ -375,27 +375,14 @@ export function App() {
                   </ul>
                 )}
               </div>
-              {prepared && prepared.remoteCount > 0 && (
+              {prepared && prepared.remoteCount > 0 && !allowRemote && (
                 <div className="images-banner">
-                  {allowRemote ? (
-                    <span>
-                      {senderTrusted
-                        ? `Images from ${sender} are always shown.`
-                        : "Images are shown for this message."}
-                    </span>
-                  ) : (
-                    <>
-                      <span>Images in this message are hidden.</span>
-                      <button onClick={actions.showImages}>
-                        Show images <kbd>{"\\i"}</kbd>
-                      </button>
-                    </>
-                  )}
+                  <span>Images in this message are hidden.</span>
+                  <button onClick={actions.showImages}>
+                    Show images <kbd>{"\\i"}</kbd>
+                  </button>
                   <button onClick={actions.toggleTrust}>
-                    {senderTrusted
-                      ? "Stop always showing"
-                      : `Always show from ${sender}`}{" "}
-                    <kbd>{"\\I"}</kbd>
+                    Always show from {sender} <kbd>{"\\I"}</kbd>
                   </button>
                 </div>
               )}
