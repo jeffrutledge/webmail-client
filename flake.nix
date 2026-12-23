@@ -36,10 +36,22 @@
       };
     in
     {
+      packages.${system}.default = pkgs.callPackage ./nix/package.nix { };
+      homeManagerModules.default = import ./nix/hm-module.nix self;
       formatter.${system} = treefmtEval.config.build.wrapper;
       checks.${system} = {
         formatting = treefmtEval.config.build.check self;
         inherit pre-commit-check;
+        npm-deps = pkgs.runCommand "npm-deps-hash-check" { } ''
+          if ! cmp -s ${./package-lock.json} ${
+            self.packages.${system}.default.npmDeps
+          }/package-lock.json; then
+            echo "npmDepsHash in nix/package.nix is stale: set it to lib.fakeHash, run" >&2
+            echo "nix build .#default.npmDeps and copy the hash it reports." >&2
+            exit 1
+          fi
+          touch $out
+        '';
       };
       devShells.${system}.default = pkgs.mkShell {
         inherit (pre-commit-check) shellHook;

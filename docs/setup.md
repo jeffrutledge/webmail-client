@@ -49,6 +49,8 @@ npm run build
 APP_ORIGIN=http://localhost:8787 npm start   # open http://localhost:8787
 ```
 
+To run it as a home-manager service instead, see [`nixos-service.md`](nixos-service.md).
+
 ## Environment variables
 
 | Variable                    | Default                 | Purpose                                                                                                                                                                                         |

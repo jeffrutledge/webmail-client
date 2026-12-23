@@ -50,3 +50,4 @@ Make edits to this AGENTS.md file when:
 2. Test `nix flake check` passes. Ignore warnings about dirty Git tree
 3. Format with `nix fmt`
 4. `npm run typecheck` and `npm test` pass (these need `node_modules`, so they are not part of `nix flake check`)
+5. If `package-lock.json` changed, update `npmDepsHash` in `nix/package.nix`: set it to `lib.fakeHash`, run `nix build .#default.npmDeps`, and copy the reported hash. The `npm-deps` flake check fails while it is stale.
