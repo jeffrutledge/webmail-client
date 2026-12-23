@@ -109,7 +109,7 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(260px, 28%) minmax(220px, 22%) 1fr;
+  grid-template-columns: minmax(300px, 34%) 1fr;
 }
 
 .pane {
@@ -141,6 +141,43 @@ body {
 
 .pane.focused .row.selected {
   background: var(--selected);
+}
+
+.pane.focused .row.selected.expanded {
+  background: var(--selected-dim);
+}
+
+.thread-messages {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.msg-row {
+  padding: 6px 12px 6px 28px;
+  border-top: 1px solid var(--border);
+  cursor: default;
+}
+
+.msg-row:first-child {
+  border-top: none;
+}
+
+.msg-row.selected {
+  background: var(--selected-dim);
+}
+
+.pane.focused .msg-row.selected {
+  background: var(--selected);
+}
+
+.msg-row .who {
+  font-size: 13px;
+}
+
+.msg-row.unread .who,
+.msg-row.unread .date {
+  font-weight: 700;
+  color: var(--fg);
 }
 
 .row.checked {
@@ -185,13 +222,6 @@ body {
   color: var(--fg);
 }
 
-.thread-subject {
-  margin: 0;
-  padding: 10px 12px;
-  font-size: 15px;
-  border-bottom: 1px solid var(--border);
-}
-
 .empty {
   padding: 16px;
   color: var(--muted);
@@ -205,6 +235,17 @@ body {
 .message-header h2 {
   margin: 0 0 8px;
   font-size: 18px;
+}
+
+.message-header .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -2px 0 8px;
+}
+
+.message-header .chips .chip {
+  margin-left: 0;
 }
 
 .message-header dl {

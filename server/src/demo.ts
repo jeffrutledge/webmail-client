@@ -157,7 +157,7 @@ const IMAGE_DEMO_HTML = `
   <p><img src="cid:logo@demo" alt="inline logo"></p>
   <p>…but remote images are blocked until you allow them:</p>
   <p><img src="https://images.example.invalid/photo.png" alt="remote photo" width="200" height="100"></p>
-  <div style="background-image: url(https://images.example.invalid/bg.png); padding: 8px">styled div</div>
+  <div style="background-image: url(https://images.example.invalid/bg.png); padding: 8px">More in the shared album.</div>
   <img src="https://tracker.example.invalid/open.gif" width="1" height="1">`;
 
 const LABELS: Label[] = [
@@ -210,7 +210,8 @@ function buildThread(i: number): ThreadDetail {
       replyTo: "",
       to: from === ME ? PEOPLE[i % PEOPLE.length]! : ME,
       cc: "",
-      subject: j === 0 ? subject : `Re: ${subject}`,
+      subject:
+        j === 0 || subject.startsWith("Re:") ? subject : `Re: ${subject}`,
       date: new Date(base - (count - j) * 30 * 60 * 1000).toISOString(),
       snippet: line,
       messageId: `<${id}-m${j}@example.com>`,

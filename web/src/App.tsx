@@ -1,5 +1,6 @@
 import {
   lazy,
+  Fragment,
   Suspense,
   useCallback,
   useEffect,
@@ -52,7 +53,8 @@ interface LabelEdit {
   current: string[];
 }
 
-type Pane = 0 | 1 | 2;
+/** 0: conversations, with the selected one's messages under it; 1: the message. */
+type Pane = 0 | 1;
 type View =
   | { kind: "label"; labelId: string }
   | { kind: "search"; q: string }
@@ -74,9 +76,10 @@ const cls = (...names: (string | false | undefined)[]) =>
   names.filter(Boolean).join(" ");
 
 const HELP: [string, string][] = [
-  ["j / k", "Down / up in the focused panel (scrolls the message)"],
-  ["h / l", "Focus the panel to the left / right"],
-  ["gg / G", "First / last"],
+  ["j / k", "Next / previous message (scrolls when the message is focused)"],
+  ["J / K", "Next / previous conversation"],
+  ["h / l", "Focus the list / the message"],
+  ["gg / G", "First / last conversation"],
   ["c", "Compose"],
   ["r / a / f", "Reply / reply all / forward"],
   ["x", "Select / unselect conversation (Esc clears)"],
@@ -229,6 +232,14 @@ export function App() {
   const senderTrusted = trustedSenders.has(sender);
   const allowRemote =
     !!message && (senderTrusted || shownImages.has(message.id));
+  const threadLabels = useMemo(
+    () =>
+      (selectedThread?.labelIds ?? []).flatMap((id) => {
+        const l = labels.find((x) => x.id === id);
+        return l?.type === "user" ? [l] : [];
+      }),
+    [selectedThread, labels],
+  );
   const attachments = useMemo(
     () => (message ? listedAttachments(message) : []),
     [message],
@@ -249,9 +260,15 @@ export function App() {
     return () => clearTimeout(timer);
   }, [selectedId, details, fail]);
 
+  /** Which message to select once the newly selected thread has loaded. */
+  const entry = useRef<"first" | "last">("last");
+  const detailLoaded = !!detail;
   useEffect(() => {
-    setMessageIdx(Math.max(0, (detail?.messages.length ?? 0) - 1));
-  }, [detail]);
+    if (!detailLoaded) return;
+    const count = live.current.messages.length;
+    setMessageIdx(entry.current === "first" ? 0 : Math.max(0, count - 1));
+    entry.current = "last";
+  }, [selectedId, detailLoaded]);
 
   useEffect(() => {
     if (loadingMore || !nextPageToken || threadIdx < threads.length - 5) {
@@ -275,14 +292,12 @@ export function App() {
 
   useEffect(() => {
     document
-      .querySelector('[data-pane="0"] .selected')
+      .querySelector('[data-pane="0"] .row.selected')
       ?.scrollIntoView({ block: "nearest" });
-  }, [threadIdx, auth]);
-  useEffect(() => {
     document
-      .querySelector('[data-pane="1"] .selected')
+      .querySelector('[data-pane="0"] .msg-row.selected')
       ?.scrollIntoView({ block: "nearest" });
-  }, [messageIdx, detail]);
+  }, [threadIdx, messageIdx, detailLoaded, auth]);
 
   const [themedMessages, setThemedMessages] = useState(
     () => localStorage.getItem(MESSAGE_THEME_KEY) !== "off",
@@ -301,6 +316,7 @@ export function App() {
     view,
     me,
     threadIdx,
+    messageIdx,
     labels,
     themedMessages: true,
     checked: new Set<string>(),
@@ -317,6 +333,7 @@ export function App() {
     view,
     me,
     threadIdx,
+    messageIdx,
     labels,
     themedMessages,
     checked,
@@ -374,7 +391,7 @@ export function App() {
   );
 
   const openedUnread =
-    pane > 0 && selectedThread?.unread ? selectedThread.id : undefined;
+    pane === 1 && selectedThread?.unread ? selectedThread.id : undefined;
   const autoRead = useRef<string>(undefined);
   useEffect(() => {
     if (pane === 0) {
@@ -400,31 +417,37 @@ export function App() {
   }, []);
 
   const { sequencer, actions } = useMemo(() => {
-    const move = (delta: number) => {
-      const { pane, threads, messages } = live.current;
-      if (pane === 0) {
-        setThreadIdx((i) => clamp(i + delta, 0, threads.length - 1));
-      } else if (pane === 1) {
-        setMessageIdx((i) => clamp(i + delta, 0, messages.length - 1));
-      }
+    const goToThread = (index: number, at: "first" | "last" = "last") => {
+      const { threads, threadIdx } = live.current;
+      const next = clamp(index, 0, threads.length - 1);
+      if (next === threadIdx || next < 0) return;
+      entry.current = at;
+      setThreadIdx(next);
     };
-    const scroll = (lines: number) => {
-      if (live.current.pane === 2) frame.current?.scrollBy(lines * 60);
-      else move(lines);
+    const moveThread = (delta: number) =>
+      goToThread(live.current.threadIdx + delta);
+    /** Steps through messages in list order, crossing into the next or previous thread. */
+    const moveMessage = (dir: 1 | -1) => {
+      const { messages, messageIdx, threadIdx } = live.current;
+      const next = messageIdx + dir;
+      if (next >= 0 && next < messages.length) setMessageIdx(next);
+      else goToThread(threadIdx + dir, dir > 0 ? "first" : "last");
+    };
+    const scroll = (dir: 1 | -1) => {
+      if (live.current.pane === 1) frame.current?.scrollBy(dir * 60);
+      else moveMessage(dir);
     };
     const half = (dir: 1 | -1) => {
-      if (live.current.pane === 2) {
+      if (live.current.pane === 1) {
         frame.current?.scrollBy((dir * (frame.current?.pageHeight() ?? 0)) / 2);
       } else {
-        move(dir * 10);
+        moveThread(dir * 10);
       }
     };
     const jump = (where: "top" | "bottom") => {
-      const { pane, threads, messages } = live.current;
-      if (pane === 2) frame.current?.scrollTo(where);
-      else if (pane === 0)
-        setThreadIdx(where === "top" ? 0 : threads.length - 1);
-      else setMessageIdx(where === "top" ? 0 : messages.length - 1);
+      const { pane, threads } = live.current;
+      if (pane === 1) frame.current?.scrollTo(where);
+      else goToThread(where === "top" ? 0 : threads.length - 1);
     };
     const showImages = () => {
       const id = live.current.message?.id;
@@ -449,7 +472,7 @@ export function App() {
         },
       );
     };
-    const right = () => setPane((p) => Math.min(2, p + 1) as Pane);
+    const right = () => setPane(1);
     /** The selected threads, or else the one under the cursor. */
     const targets = () => {
       const { threads, threadIdx, checked } = live.current;
@@ -536,7 +559,9 @@ export function App() {
     const sequencer = new KeySequencer({
       j: () => scroll(1),
       k: () => scroll(-1),
-      h: () => setPane((p) => Math.max(0, p - 1) as Pane),
+      h: () => setPane(0),
+      J: () => moveThread(1),
+      K: () => moveThread(-1),
       l: right,
       gg: () => jump("top"),
       G: () => jump("bottom"),
@@ -661,28 +686,61 @@ export function App() {
       </header>
       <main className="panes">
         <section className={cls("pane", pane === 0 && "focused")} data-pane="0">
-          {threads.map((t, i) => (
-            <div
-              key={t.id}
-              className={cls(
-                "row",
-                i === threadIdx && "selected",
-                checked.has(t.id) && "checked",
-                t.unread && "unread",
-              )}
-              onClick={() => {
-                setThreadIdx(i);
-                setPane(0);
-              }}
-            >
-              <div className="row-top">
-                <span className="who">{participants(t.from)}</span>
-                <span className="date">{formatDate(t.date)}</span>
-              </div>
-              <div className="subject">{t.subject || "(no subject)"}</div>
-              <div className="snippet">{decodeEntities(t.snippet)}</div>
-            </div>
-          ))}
+          {threads.map((t, i) => {
+            const expanded = i === threadIdx && messages.length > 1;
+            return (
+              <Fragment key={t.id}>
+                <div
+                  className={cls(
+                    "row",
+                    i === threadIdx && "selected",
+                    expanded && "expanded",
+                    checked.has(t.id) && "checked",
+                    t.unread && "unread",
+                  )}
+                  onClick={() => {
+                    setThreadIdx(i);
+                    setPane(0);
+                  }}
+                >
+                  <div className="row-top">
+                    <span className="who">{participants(t.from)}</span>
+                    <span className="date">{formatDate(t.date)}</span>
+                  </div>
+                  <div className="subject">{t.subject || "(no subject)"}</div>
+                  {!expanded && (
+                    <div className="snippet">{decodeEntities(t.snippet)}</div>
+                  )}
+                </div>
+                {expanded && (
+                  <div className="thread-messages">
+                    {messages.map((m, j) => (
+                      <div
+                        key={m.id}
+                        className={cls(
+                          "msg-row",
+                          j === messageIdx && "selected",
+                          m.labelIds.includes("UNREAD") && "unread",
+                        )}
+                        onClick={() => {
+                          setMessageIdx(j);
+                          setPane(0);
+                        }}
+                      >
+                        <div className="row-top">
+                          <span className="who">{displayName(m.from)}</span>
+                          <span className="date">{formatDate(m.date)}</span>
+                        </div>
+                        <div className="snippet">
+                          {decodeEntities(m.snippet)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
           {(loadingMore || loadingThreads) && (
             <div className="empty">Loading…</div>
           )}
@@ -691,53 +749,23 @@ export function App() {
           )}
         </section>
 
-        <section className={cls("pane", pane === 1 && "focused")} data-pane="1">
-          {selectedThread && (
-            <h2 className="thread-subject">
-              {selectedThread.subject || "(no subject)"}
-              {selectedThread.labelIds
-                .flatMap((id) => {
-                  const l = labels.find((x) => x.id === id);
-                  return l?.type === "user" ? [l] : [];
-                })
-                .map((l) => (
-                  <span key={l.id} className="chip">
-                    {l.name}
-                  </span>
-                ))}
-            </h2>
-          )}
-          {selectedThread && !detail && <div className="empty">Loading…</div>}
-          {messages.map((m, i) => (
-            <div
-              key={m.id}
-              className={cls(
-                "row",
-                i === messageIdx && "selected",
-                m.labelIds.includes("UNREAD") && "unread",
-              )}
-              onClick={() => {
-                setMessageIdx(i);
-                setPane(1);
-              }}
-            >
-              <div className="row-top">
-                <span className="who">{displayName(m.from)}</span>
-                <span className="date">{formatDate(m.date)}</span>
-              </div>
-              <div className="snippet">{decodeEntities(m.snippet)}</div>
-            </div>
-          ))}
-        </section>
-
         <section
-          className={cls("pane", "message", pane === 2 && "focused")}
-          data-pane="2"
+          className={cls("pane", "message", pane === 1 && "focused")}
+          data-pane="1"
         >
           {message && (
             <>
               <div className="message-header">
                 <h2>{message.subject || "(no subject)"}</h2>
+                {threadLabels.length > 0 && (
+                  <div className="chips">
+                    {threadLabels.map((l) => (
+                      <span key={l.id} className="chip">
+                        {l.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <dl>
                   <dt>From</dt>
                   <dd>{message.from}</dd>
