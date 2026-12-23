@@ -9,7 +9,9 @@ import type {
 
 export class AuthError extends Error {}
 
-export type ThreadQuery = { labelId: string } | { q: string };
+/** A label, a search, or (empty) all mail except spam and trash. */
+export type ThreadQuery =
+  { labelId: string } | { q: string } | Record<string, never>;
 
 async function request<T>(
   method: "GET" | "POST" | "PUT" | "DELETE",

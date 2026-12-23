@@ -18,14 +18,105 @@ const PEOPLE = [
   "Linus Torvalds <linus@example.com>",
 ];
 const ME = "Me <me@example.com>";
-const TOPICS = [
-  "Lunch on Friday?",
-  "Quarterly report draft",
-  "Re: build is broken again",
-  "Trip photos",
-  "Invoice #4821",
-  "Book club: next pick",
+/** Each topic's messages alternate between a correspondent and me. */
+const TOPICS: { subject: string; lines: string[] }[] = [
+  {
+    subject: "Photos from the offsite",
+    lines: [
+      "Here are a few shots from last week. The group photo turned out great!",
+      "These are fantastic, thank you! Can you share the full album?",
+      "Sure, I'll put them all in the shared folder tonight.",
+      "Perfect, thanks again.",
+    ],
+  },
+  {
+    subject: "Quarterly report draft",
+    lines: [
+      "I've attached the first draft of the Q4 report. Could you look over the numbers in section 3 before Thursday?",
+      "Looks good overall. The churn figure in table 2 seems off: I think it's using November's data.",
+      "Good catch, fixed. I also tightened up the summary.",
+      "Great, ship it.",
+    ],
+  },
+  {
+    subject: "Re: build is broken again",
+    lines: [
+      "CI has been red since this morning. Looks like the integration tests time out on the new runner.",
+      "I bumped the timeout and pinned the runner image. Can you retry?",
+      "Green now. Thanks for the quick fix!",
+      "No problem. I'll open an issue to find the real cause.",
+    ],
+  },
+  {
+    subject: "Lunch on Friday?",
+    lines: [
+      "Want to grab lunch on Friday? There's a new ramen place near the office.",
+      "I'm in! Noon works for me.",
+      "Great, I'll book a table for two.",
+      "See you there.",
+    ],
+  },
+  {
+    subject: "Invoice #4821",
+    lines: [
+      "Please find attached invoice #4821 for December. Payment is due within 30 days.",
+      "Thanks, received. I'll process it this week.",
+      "Much appreciated.",
+      "Paid today; you should see it in two or three business days.",
+    ],
+  },
+  {
+    subject: "Book club: next pick",
+    lines: [
+      "Time to choose the next book! Nominations so far: Piranesi, The Dispossessed and Project Hail Mary.",
+      "My vote goes to The Dispossessed.",
+      "That makes three votes for The Dispossessed. We'll meet on the 15th.",
+      "Looking forward to it!",
+    ],
+  },
+  {
+    subject: "Interview loop for Friday",
+    lines: [
+      "We have a strong candidate for the backend role. Can you take the system design interview at 2pm on Friday?",
+      "Yes, put me down for 2pm. Any focus areas?",
+      "Mostly distributed caching; their background is in ad serving.",
+      "Got it, I'll prepare some questions.",
+    ],
+  },
+  {
+    subject: "Flight confirmation: SFO → BOS",
+    lines: [
+      "Your trip is confirmed. Departure: Jan 14, 8:05 AM from SFO, seat 21C.",
+      "Could you change my seat to a window?",
+      "Done: you're now in seat 18A.",
+      "Thanks!",
+    ],
+  },
+  {
+    subject: "Apollo: design review notes",
+    lines: [
+      "Notes from today's review: we agreed on the event-sourced approach and will revisit storage costs in January.",
+      "Thanks for writing these up. I'll draft the migration plan.",
+      "Sounds good. Let's sync on Tuesday.",
+      "Tuesday works.",
+    ],
+  },
+  {
+    subject: "Holiday plans",
+    lines: [
+      "Are you coming home for the holidays? Mom wants to know how many to cook for.",
+      "Yes! Arriving on the 23rd, staying through New Year's.",
+      "Wonderful, I'll let her know.",
+      "Can't wait to see everyone.",
+    ],
+  },
 ];
+const SPAM_TOPIC = {
+  subject: "Congratulations! You've won a $500 gift card",
+  lines: [
+    "Claim your reward now by confirming your details at the link below.",
+  ],
+};
 const PAGE_SIZE = 25;
 const THREAD_COUNT = 60;
 
@@ -61,9 +152,10 @@ function solidPng(
 const INLINE_LOGO = solidPng(120, 40, [11, 87, 208]);
 
 const IMAGE_DEMO_HTML = `
-  <p>This message has an inline image, which always shows:</p>
+  <p>Here are a few shots from last week. The group photo turned out great!</p>
+  <p>The attached image always shows:</p>
   <p><img src="cid:logo@demo" alt="inline logo"></p>
-  <p>…and remote content, which is blocked until you allow it:</p>
+  <p>…but remote images are blocked until you allow them:</p>
   <p><img src="https://images.example.invalid/photo.png" alt="remote photo" width="200" height="100"></p>
   <div style="background-image: url(https://images.example.invalid/bg.png); padding: 8px">styled div</div>
   <img src="https://tracker.example.invalid/open.gif" width="1" height="1">`;
@@ -89,17 +181,26 @@ const LABELS: Label[] = [
 
 function buildThread(i: number): ThreadDetail {
   const id = `demo-thread-${i}`;
-  const subject = `${TOPICS[i % TOPICS.length]} (${i + 1})`;
-  const count = (i % 4) + 1;
+  const spam = i % 13 === 12;
+  const topic = spam ? SPAM_TOPIC : TOPICS[i % TOPICS.length]!;
+  const subject = topic.subject;
+  const count = spam ? 1 : (i % 4) + 1;
   const base = Date.now() - i * 5 * 60 * 60 * 1000;
   const messages: MessageView[] = Array.from({ length: count }, (_, j) => {
     const from = j % 2 === 0 ? PEOPLE[i % PEOPLE.length]! : ME;
-    const text = `Message ${j + 1} of ${count} in thread ${i + 1}.\n\n${"Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(20)}`;
+    const line = topic.lines[j]!;
+    const text = from === ME ? line : `${line}\n\n${from.replace(/ .*/, "")}`;
     return {
       id: `${id}-m${j}`,
       threadId: id,
       labelIds: [
-        ...(from === ME ? ["SENT"] : ["INBOX"]),
+        ...(spam
+          ? ["SPAM"]
+          : from !== ME
+            ? ["INBOX"]
+            : i % 10 === 7 && j === count - 1
+              ? ["DRAFT"]
+              : ["SENT"]),
         ...(i % 3 === 0 && j === count - 1 ? ["UNREAD"] : []),
         ...LABELS.flatMap((l, k) =>
           l.type === "user" && i % (k + 2) === 0 ? [l.id] : [],
@@ -111,14 +212,14 @@ function buildThread(i: number): ThreadDetail {
       cc: "",
       subject: j === 0 ? subject : `Re: ${subject}`,
       date: new Date(base - (count - j) * 30 * 60 * 1000).toISOString(),
-      snippet: `Message ${j + 1} of ${count} in thread ${i + 1} &amp; more…`,
+      snippet: line,
       messageId: `<${id}-m${j}@example.com>`,
       references: "",
       ...(i === 0
         ? { html: IMAGE_DEMO_HTML }
         : i % 2 === 0
           ? {
-              html: `<h2>Hello from thread ${i + 1}</h2><p>${text.replace(/\n/g, "<br>")}</p><p><a href="https://example.com">A link</a></p>`,
+              html: `<p>${text.replace(/\n/g, "<br>")}</p>`,
             }
           : { text }),
       attachments:
@@ -197,7 +298,9 @@ export class DemoGmail implements GmailApi {
     pageToken,
   }: ListThreadsOptions): Promise<ThreadPage> {
     const all = THREADS.filter(
-      (t) => (!labelId || inLabel(t, labelId)) && (!q || matches(t, q)),
+      (t) =>
+        (labelId ? inLabel(t, labelId) : !inLabel(t, "SPAM")) &&
+        (!q || matches(t, q)),
     );
     const start = Number(pageToken ?? 0);
     const slice = all.slice(start, start + PAGE_SIZE);

@@ -140,3 +140,21 @@ test("fetches attachments by id, or from the message by part id", async () => {
     response: { status: 404 },
   });
 });
+
+test("spam and trash listings include spam and trash", async () => {
+  const urls: URL[] = [];
+  const auth = fakeAuth((url) => {
+    urls.push(url);
+    return { threads: [] };
+  });
+  const gmail = new Gmail(auth, 1);
+  await gmail.listThreads({ labelId: "SPAM" });
+  await gmail.listThreads({ labelId: "INBOX" });
+  await gmail.listThreads({});
+  expect(urls.map((u) => u.searchParams.get("includeSpamTrash"))).toEqual([
+    "true",
+    null,
+    null,
+  ]);
+  expect(urls[2]!.searchParams.has("labelIds")).toBe(false);
+});

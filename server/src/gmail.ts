@@ -155,6 +155,10 @@ export class Gmail implements GmailApi {
     }>("/threads", [
       ["maxResults", "50"],
       ["labelIds", labelId],
+      [
+        "includeSpamTrash",
+        labelId === "SPAM" || labelId === "TRASH" ? "true" : undefined,
+      ],
       ["q", q],
       ["pageToken", pageToken],
     ]);

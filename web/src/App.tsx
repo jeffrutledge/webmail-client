@@ -53,11 +53,19 @@ interface LabelEdit {
 }
 
 type Pane = 0 | 1 | 2;
-type View = { kind: "label"; labelId: string } | { kind: "search"; q: string };
+type View =
+  | { kind: "label"; labelId: string }
+  | { kind: "search"; q: string }
+  | { kind: "all" };
 
 const INBOX: View = { kind: "label", labelId: "INBOX" };
+const labelView = (labelId: string): View => ({ kind: "label", labelId });
 const viewQuery = (v: View): ThreadQuery =>
-  v.kind === "label" ? { labelId: v.labelId } : { q: v.q };
+  v.kind === "label"
+    ? { labelId: v.labelId }
+    : v.kind === "search"
+      ? { q: v.q }
+      : {};
 
 const clamp = (n: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, n));
@@ -77,7 +85,8 @@ const HELP: [string, string][] = [
   ["L", "Edit labels (of the selection: the labels they share)"],
   ["/", "Search (Gmail search syntax)"],
   ["\\fl", "Go to a label (fuzzy finder)"],
-  ["gi", "Go to the inbox"],
+  ["gi / gs / gd", "Go to inbox / sent / drafts"],
+  ["gp / ga", "Go to spam / all mail"],
   ["Ctrl-d / Ctrl-u", "Half page down / up"],
   ["\\i", "Show images in this message"],
   ["\\I", "Always / no longer show images from this sender"],
@@ -562,6 +571,10 @@ export function App() {
       },
       "<leader>fl": () => setLabelPicker(true),
       gi: () => setView(INBOX),
+      gs: () => setView(labelView("SENT")),
+      gd: () => setView(labelView("DRAFT")),
+      gp: () => setView(labelView("SPAM")),
+      ga: () => setView({ kind: "all" }),
     });
     return { sequencer, actions };
   }, [fail]);
@@ -598,13 +611,15 @@ export function App() {
   const title =
     view.kind === "search"
       ? `Search: ${view.q}`
-      : labelName(
-          labels.find((l) => l.id === view.labelId) ?? {
-            id: view.labelId,
-            name: view.labelId,
-            type: "system",
-          },
-        );
+      : view.kind === "all"
+        ? "All Mail"
+        : labelName(
+            labels.find((l) => l.id === view.labelId) ?? {
+              id: view.labelId,
+              name: view.labelId,
+              type: "system",
+            },
+          );
 
   return (
     <div className="app">
