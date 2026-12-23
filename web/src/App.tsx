@@ -21,6 +21,7 @@ import {
 import { FuzzyPicker } from "./FuzzyPicker.tsx";
 import { eventToKey, KeySequencer } from "./keymap.ts";
 import { labelName, pickableLabels } from "./labels.ts";
+import { replyInit, type ReplyMode } from "./reply.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
 import type {
   Contact,
@@ -55,6 +56,7 @@ const HELP: [string, string][] = [
   ["n / p", "Next / previous message in the thread"],
   ["gg / G", "First / last"],
   ["c", "Compose"],
+  ["r / R / f", "Reply all / reply to sender / forward"],
   ["/", "Search (Gmail search syntax)"],
   ["\\fl", "Go to a label (fuzzy finder)"],
   ["gi", "Go to the inbox"],
@@ -95,6 +97,7 @@ export function App() {
   const [search, setSearch] = useState<string>();
   const [compose, setCompose] = useState<ComposeInit>();
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [me, setMe] = useState("");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string>();
   const [loadingMore, setLoadingMore] = useState(false);
@@ -122,6 +125,14 @@ export function App() {
   useEffect(() => {
     api.labels().then(setLabels).catch(fail);
   }, [fail]);
+
+  useEffect(() => {
+    if (auth !== "in") return;
+    api
+      .profile()
+      .then((p) => setMe(p.email))
+      .catch(fail);
+  }, [auth, fail]);
 
   useEffect(() => {
     if (auth !== "in") return;
@@ -231,6 +242,7 @@ export function App() {
     sender,
     trustedSenders,
     view,
+    me,
     modal: false,
   });
   live.current = {
@@ -241,6 +253,7 @@ export function App() {
     sender,
     trustedSenders,
     view,
+    me,
     modal: labelPicker || search !== undefined || compose !== undefined,
   };
   const pickable = useMemo(() => pickableLabels(labels), [labels]);
@@ -300,6 +313,10 @@ export function App() {
       );
     };
     const right = () => setPane((p) => Math.min(2, p + 1) as Pane);
+    const reply = (mode: ReplyMode) => {
+      const { message, me } = live.current;
+      if (message) setCompose(replyInit(message, mode, me));
+    };
 
     const actions = { showImages, toggleTrust };
     const sequencer = new KeySequencer({
@@ -321,6 +338,9 @@ export function App() {
       "?": () => setHelp((h) => !h),
       "<Esc>": () => setHelp(false),
       c: () => setCompose({}),
+      r: () => reply("replyAll"),
+      R: () => reply("reply"),
+      f: () => reply("forward"),
       "/": () => {
         const { view } = live.current;
         setSearch(view.kind === "search" ? view.q : "");

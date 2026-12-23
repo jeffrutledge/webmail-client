@@ -2,6 +2,7 @@ import type {
   Contact,
   Label,
   OutgoingMessage,
+  Profile,
   ThreadDetail,
   ThreadPage,
 } from "./types.ts";
@@ -53,6 +54,7 @@ export const api = {
   untrustSender: (address: string) =>
     request<void>("DELETE", trustedSenderPath(address)),
   contacts: () => getJson<Contact[]>("/api/contacts"),
+  profile: () => getJson<Profile>("/api/profile"),
   createDraft: (msg: OutgoingMessage) =>
     request<{ id: string }>("POST", "/api/drafts", msg),
   updateDraft: (id: string, msg: OutgoingMessage) =>

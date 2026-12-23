@@ -492,3 +492,19 @@ mark {
   background: transparent;
   color: inherit;
 }
+
+.compose-quote {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.compose .compose-quote button {
+  padding: 0 10px;
+  font-size: 12px;
+}

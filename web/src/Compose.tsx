@@ -4,7 +4,10 @@ import { api, AuthError } from "./api.ts";
 import { Editor, type EditorCommands } from "./Editor.tsx";
 import type { Contact, OutgoingMessage } from "./types.ts";
 
-export type ComposeInit = Partial<OutgoingMessage>;
+export type ComposeInit = Partial<OutgoingMessage> & {
+  /** Describes the quoted message, e.g. "Quoting Ada". */
+  context?: string;
+};
 
 interface Props {
   init: ComposeInit;
@@ -26,11 +29,14 @@ export function Compose({ init, contacts, onClose, onAuthError }: Props) {
   const [cc, setCc] = useState(init.cc ?? "");
   const [bcc, setBcc] = useState(init.bcc ?? "");
   const [subject, setSubject] = useState(init.subject ?? "");
+  const [keepQuote, setKeepQuote] = useState(true);
   const [status, setStatus] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   const fields = useRef({ to, cc, bcc, subject });
   fields.current = { to, cc, bcc, subject };
+  const quote = useRef(init.quote);
+  quote.current = keepQuote ? init.quote : undefined;
   const body = useRef(init.body ?? "");
   const draftId = useRef<string>(undefined);
   const version = useRef(0);
@@ -45,6 +51,7 @@ export function Compose({ init, contacts, onClose, onAuthError }: Props) {
     ...(init.threadId ? { threadId: init.threadId } : {}),
     ...(init.inReplyTo ? { inReplyTo: init.inReplyTo } : {}),
     ...(init.references ? { references: init.references } : {}),
+    ...(quote.current ? { quote: quote.current } : {}),
   });
 
   const report = (prefix: string) => (err: unknown) => {
@@ -208,6 +215,21 @@ export function Compose({ init, contacts, onClose, onAuthError }: Props) {
             onChange={(e) => field(setSubject)(e.target.value)}
           />
         </label>
+        {init.quote && keepQuote && (
+          <div className="compose-quote">
+            <span>{init.context ?? "Quoting the original message"}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setKeepQuote(false);
+                quote.current = undefined;
+                changed();
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        )}
         <Editor
           initialDoc={body.current}
           onChange={(doc) => {
