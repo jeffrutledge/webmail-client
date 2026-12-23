@@ -1,15 +1,23 @@
 import {
-  acceptCompletion,
   autocompletion,
   closeCompletion,
   type CompletionContext,
-  moveCompletionSelection,
+  completionStatus,
+  currentCompletions,
+  selectedCompletionIndex,
+  setSelectedCompletion,
   startCompletion,
 } from "@codemirror/autocomplete";
-import { Prec } from "@codemirror/state";
+import {
+  type EditorState,
+  Prec,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { Fzf } from "fzf";
 import { useMemo, useState } from "react";
+import { cycle } from "./completionCycle.ts";
 import { Editor, type EditorCommands } from "./Editor.tsx";
 
 interface Props {
@@ -35,6 +43,64 @@ const sameLabels = (a: string[], b: string[]) => {
   return norm(a) === norm(b);
 };
 
+/** The line as typed, while Ctrl-j / Ctrl-k cycle completions into it. */
+const setCycling = StateEffect.define<string | null>();
+const cycling = StateField.define<string | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setCycling)) return e.value;
+    return tr.docChanged ? null : value;
+  },
+});
+const isCycling = (_t: string, _f: number, _to: number, state: EditorState) =>
+  state.field(cycling) !== null;
+
+const active = (view: EditorView) => completionStatus(view.state) === "active";
+
+function cycleCompletion(dir: 1 | -1) {
+  return (view: EditorView) => {
+    if (!active(view)) return false;
+    const { state } = view;
+    const options = currentCompletions(state);
+    const next = cycle(selectedCompletionIndex(state), dir, options.length);
+    if (next === null) return false;
+    const line = state.doc.lineAt(state.selection.main.head);
+    const label = options[next]!.label;
+    view.dispatch({
+      changes: { from: line.from, to: line.to, insert: label },
+      selection: { anchor: line.from + label.length },
+      userEvent: "input.type",
+      effects: [
+        setCycling.of(state.field(cycling) ?? line.text),
+        setSelectedCompletion(next),
+      ],
+    });
+    return true;
+  };
+}
+
+function acceptSelected(view: EditorView) {
+  if (!active(view)) return false;
+  if (selectedCompletionIndex(view.state) === null) return true;
+  view.dispatch({ effects: setCycling.of(null) });
+  closeCompletion(view);
+  return true;
+}
+
+function cancelCompletion(view: EditorView) {
+  if (!active(view)) return false;
+  const original = view.state.field(cycling);
+  if (original !== null) {
+    const line = view.state.doc.lineAt(view.state.selection.main.head);
+    view.dispatch({
+      changes: { from: line.from, to: line.to, insert: original },
+      selection: { anchor: line.from + original.length },
+    });
+  }
+  closeCompletion(view);
+  return true;
+}
+
 function completions(available: string[]) {
   const fzf = new Fzf(available, { casing: "case-insensitive" });
   return (ctx: CompletionContext) => {
@@ -51,7 +117,13 @@ function completions(available: string[]) {
       .slice(0, MAX_OPTIONS)
       .map((name) => ({ label: name }));
     return options.length
-      ? { from: line.from, to: line.to, options, filter: false }
+      ? {
+          from: line.from,
+          to: line.to,
+          options,
+          filter: false,
+          validFor: isCycling,
+        }
       : null;
   };
 }
@@ -71,15 +143,18 @@ export function LabelEditor({
 
   const extensions = useMemo(
     () => [
+      cycling,
       Prec.highest(
         keymap.of([
-          { key: "Tab", run: acceptCompletion },
-          { key: "Ctrl-n", run: moveCompletionSelection(true) },
-          { key: "Ctrl-p", run: moveCompletionSelection(false) },
-          { key: "Ctrl-j", run: moveCompletionSelection(true) },
-          { key: "Ctrl-k", run: moveCompletionSelection(false) },
-          { key: "ArrowDown", run: moveCompletionSelection(true) },
-          { key: "ArrowUp", run: moveCompletionSelection(false) },
+          { key: "Tab", run: acceptSelected },
+          { key: "Ctrl-l", run: acceptSelected },
+          { key: "Ctrl-e", run: cancelCompletion },
+          { key: "Ctrl-j", run: cycleCompletion(1) },
+          { key: "Ctrl-k", run: cycleCompletion(-1) },
+          { key: "Ctrl-n", run: cycleCompletion(1) },
+          { key: "Ctrl-p", run: cycleCompletion(-1) },
+          { key: "ArrowDown", run: cycleCompletion(1) },
+          { key: "ArrowUp", run: cycleCompletion(-1) },
           { key: "Ctrl-Space", run: startCompletion },
         ]),
       ),
@@ -88,6 +163,7 @@ export function LabelEditor({
         defaultKeymap: false,
         icons: false,
         activateOnTyping: true,
+        selectOnOpen: false,
       }),
       EditorView.domEventHandlers({
         keydown: (e, view) => {
@@ -142,9 +218,9 @@ export function LabelEditor({
         <footer className="compose-footer">
           <span className="compose-status">{status}</span>
           <span className="hint">
-            <kbd>Enter</kbd> new label · <kbd>Tab</kbd> complete (
-            <kbd>Ctrl-j</kbd>/<kbd>Ctrl-k</kbd> choose) · <kbd>Esc</kbd> in
-            normal mode saves · <kbd>:q!</kbd> cancels
+            <kbd>Enter</kbd> new label · <kbd>Ctrl-j</kbd>/<kbd>Ctrl-k</kbd>{" "}
+            complete · <kbd>Esc</kbd> in normal mode saves · <kbd>:q!</kbd>{" "}
+            cancels
           </span>
         </footer>
       </div>

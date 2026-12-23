@@ -4,8 +4,10 @@ import {
   addressesIn,
   contactText,
   insertContact,
+  type Token,
   tokenAt,
 } from "./addressCompletion.ts";
+import { cycle } from "./completionCycle.ts";
 import { Highlighted, listMove } from "./FuzzyPicker.tsx";
 import type { Contact } from "./types.ts";
 
@@ -31,7 +33,14 @@ export function AddressInput({
   const [cursor, setCursor] = useState(0);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState<number | null>(null);
+  /** While cycling, the field as typed and the list being cycled through. */
+  const [frozen, setFrozen] = useState<{
+    value: string;
+    cursor: number;
+    tok: Token;
+    suggestions: FzfResultItem<Contact>[];
+  }>();
 
   const fzf = useMemo(() => {
     const rank = new Map(contacts.map((c, i) => [c, i]));
@@ -50,7 +59,7 @@ export function AddressInput({
       .filter((r) => !present.has(r.item.email.toLowerCase()))
       .slice(0, MAX_SUGGESTIONS);
   }, [fzf, tok.text, value, focused, dismissed]);
-  const selected = Math.min(index, suggestions.length - 1);
+  const shown = frozen?.suggestions ?? suggestions;
 
   useLayoutEffect(() => {
     if (pendingCursor.current === undefined) return;
@@ -62,28 +71,54 @@ export function AddressInput({
     pendingCursor.current = undefined;
   }, [value]);
 
+  const finish = () => {
+    setFrozen(undefined);
+    setIndex(null);
+  };
+
   const accept = (contact: Contact) => {
-    const next = insertContact(value, tok, contact);
+    const base = frozen ?? { value, tok };
+    const next = insertContact(base.value, base.tok, contact);
     pendingCursor.current = next.cursor;
     onChange(next.value);
-    setIndex(0);
+    finish();
   };
 
   const syncCursor = () =>
     setCursor(input.current?.selectionStart ?? value.length);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (suggestions.length === 0) return;
+    if (shown.length === 0) return;
     const move = listMove(e);
     if (move) {
       e.preventDefault();
-      setIndex((selected + move + suggestions.length) % suggestions.length);
-    } else if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) {
+      const base = frozen ?? { value, cursor, tok, suggestions };
+      const next = cycle(index, move, shown.length)!;
+      const result = insertContact(base.value, base.tok, shown[next]!.item);
+      pendingCursor.current = result.cursor;
+      setFrozen(base);
+      setIndex(next);
+      onChange(result.value);
+    } else if (
+      (e.key === "Tab" && !e.shiftKey) ||
+      e.key === "Enter" ||
+      (e.ctrlKey && e.key === "l")
+    ) {
+      if (index === null) return;
       e.preventDefault();
-      accept(suggestions[selected]!.item);
+      finish();
+    } else if (e.ctrlKey && e.key === "e") {
+      e.preventDefault();
+      if (frozen) {
+        pendingCursor.current = frozen.cursor;
+        onChange(frozen.value);
+      }
+      finish();
+      setDismissed(true);
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      finish();
       setDismissed(true);
     }
   };
@@ -102,7 +137,7 @@ export function AddressInput({
             onChange(e.target.value);
             setCursor(e.target.selectionStart ?? e.target.value.length);
             setDismissed(false);
-            setIndex(0);
+            finish();
           }}
           onKeyDown={onKeyDown}
           onKeyUp={syncCursor}
@@ -111,14 +146,17 @@ export function AddressInput({
             setFocused(true);
             syncCursor();
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            setFocused(false);
+            finish();
+          }}
         />
-        {suggestions.length > 0 && (
+        {shown.length > 0 && (
           <ul className="suggestions">
-            {suggestions.map((r, i) => (
+            {shown.map((r, i) => (
               <li
                 key={r.item.email}
-                className={i === selected ? "selected" : undefined}
+                className={i === index ? "selected" : undefined}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   accept(r.item);
