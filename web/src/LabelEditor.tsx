@@ -76,6 +76,8 @@ export function LabelEditor({
           { key: "Tab", run: acceptCompletion },
           { key: "Ctrl-n", run: moveCompletionSelection(true) },
           { key: "Ctrl-p", run: moveCompletionSelection(false) },
+          { key: "Ctrl-j", run: moveCompletionSelection(true) },
+          { key: "Ctrl-k", run: moveCompletionSelection(false) },
           { key: "ArrowDown", run: moveCompletionSelection(true) },
           { key: "ArrowUp", run: moveCompletionSelection(false) },
           { key: "Ctrl-Space", run: startCompletion },
@@ -140,8 +142,9 @@ export function LabelEditor({
         <footer className="compose-footer">
           <span className="compose-status">{status}</span>
           <span className="hint">
-            <kbd>Enter</kbd> new label · <kbd>Tab</kbd> complete ·{" "}
-            <kbd>Esc</kbd> in normal mode saves · <kbd>:q!</kbd> cancels
+            <kbd>Enter</kbd> new label · <kbd>Tab</kbd> complete (
+            <kbd>Ctrl-j</kbd>/<kbd>Ctrl-k</kbd> choose) · <kbd>Esc</kbd> in
+            normal mode saves · <kbd>:q!</kbd> cancels
           </span>
         </footer>
       </div>
