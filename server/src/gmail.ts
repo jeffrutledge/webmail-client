@@ -5,6 +5,7 @@ import type {
   Profile,
   ThreadDetail,
   ThreadPage,
+  ThreadSummary,
 } from "./api-types.js";
 import type { GmailLabel, GmailMessage, GmailThread } from "./gmail-types.js";
 import { toMessageView, toThreadSummary } from "./mime.js";
@@ -14,6 +15,25 @@ const UPLOAD_BASE = "https://gmail.googleapis.com/upload/gmail/v1/users/me";
 /** Larger messages (e.g. forwards with attachments) go through the upload endpoint. */
 const UPLOAD_THRESHOLD = 4 * 1024 * 1024;
 const SUMMARY_HEADERS = ["Subject", "From", "To", "Date"];
+const MAX_RETRIES = 3;
+const SUMMARY_CACHE_SIZE = 5000;
+
+const RATE_LIMIT_REASON =
+  /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RATE_LIMIT_EXCEEDED|Quota exceeded/;
+
+export function isRateLimited(err: unknown): boolean {
+  const e = err as {
+    status?: number;
+    message?: unknown;
+    response?: { status?: number; data?: unknown };
+  };
+  const status = e?.response?.status ?? e?.status;
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  return RATE_LIMIT_REASON.test(
+    `${String(e.message ?? "")} ${JSON.stringify(e.response?.data ?? "")}`,
+  );
+}
 
 export interface ListThreadsOptions {
   labelId?: string;
@@ -61,7 +81,29 @@ async function mapLimit<T, R>(
 }
 
 export class Gmail implements GmailApi {
-  constructor(private auth: OAuth2Client) {}
+  private summaries = new Map<
+    string,
+    { historyId: string; summary: ThreadSummary }
+  >();
+
+  constructor(
+    private auth: Pick<OAuth2Client, "request">,
+    private retryDelayMs = 1000,
+  ) {}
+
+  private async request<T>(
+    opts: Parameters<OAuth2Client["request"]>[0],
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return (await this.auth.request<T>(opts)).data;
+      } catch (err) {
+        if (attempt >= MAX_RETRIES || !isRateLimited(err)) throw err;
+        const delay = this.retryDelayMs * 2 ** attempt * (1 + Math.random());
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+  }
 
   private async get<T>(
     path: string,
@@ -70,8 +112,7 @@ export class Gmail implements GmailApi {
     const search = new URLSearchParams();
     for (const [k, v] of params) if (v !== undefined) search.append(k, v);
     const qs = search.size ? `?${search}` : "";
-    const res = await this.auth.request<T>({ url: `${BASE}${path}${qs}` });
-    return res.data;
+    return this.request<T>({ url: `${BASE}${path}${qs}` });
   }
 
   private async call<T>(
@@ -79,12 +120,11 @@ export class Gmail implements GmailApi {
     path: string,
     data?: unknown,
   ): Promise<T> {
-    const res = await this.auth.request<T>({
+    return this.request<T>({
       url: `${BASE}${path}`,
       method,
       ...(data === undefined ? {} : { data }),
     });
-    return res.data;
   }
 
   async labels() {
@@ -98,7 +138,7 @@ export class Gmail implements GmailApi {
     pageToken,
   }: ListThreadsOptions): Promise<ThreadPage> {
     const res = await this.get<{
-      threads?: { id: string }[];
+      threads?: { id: string; historyId?: string }[];
       nextPageToken?: string;
     }>("/threads", [
       ["maxResults", "50"],
@@ -106,14 +146,31 @@ export class Gmail implements GmailApi {
       ["q", q],
       ["pageToken", pageToken],
     ]);
-    const threads = await mapLimit(res.threads ?? [], 10, (t) =>
-      this.get<GmailThread>(`/threads/${encodeURIComponent(t.id)}`, [
-        ["format", "metadata"],
-        ...SUMMARY_HEADERS.map((h): [string, string] => ["metadataHeaders", h]),
-      ]),
-    );
+    const threads = await mapLimit(res.threads ?? [], 10, async (t) => {
+      const cached = this.summaries.get(t.id);
+      if (cached && t.historyId && cached.historyId === t.historyId) {
+        return cached.summary;
+      }
+      const summary = toThreadSummary(
+        await this.get<GmailThread>(`/threads/${encodeURIComponent(t.id)}`, [
+          ["format", "metadata"],
+          ...SUMMARY_HEADERS.map((h): [string, string] => [
+            "metadataHeaders",
+            h,
+          ]),
+        ]),
+      );
+      if (t.historyId) {
+        this.summaries.delete(t.id);
+        this.summaries.set(t.id, { historyId: t.historyId, summary });
+        if (this.summaries.size > SUMMARY_CACHE_SIZE) {
+          this.summaries.delete(this.summaries.keys().next().value!);
+        }
+      }
+      return summary;
+    });
     return {
-      threads: threads.map(toThreadSummary),
+      threads,
       ...(res.nextPageToken ? { nextPageToken: res.nextPageToken } : {}),
     };
   }
@@ -162,7 +219,7 @@ export class Gmail implements GmailApi {
       pageToken = res.nextPageToken;
     } while (pageToken && ids.length < max);
 
-    const messages = await mapLimit(ids, 10, (id) =>
+    const messages = await mapLimit(ids, 4, (id) =>
       this.get<GmailMessage>(`/messages/${encodeURIComponent(id)}`, [
         ["format", "metadata"],
         ...headers.map((h): [string, string] => ["metadataHeaders", h]),
@@ -190,13 +247,12 @@ export class Gmail implements GmailApi {
       Buffer.from(raw, "base64url"),
       Buffer.from(`\r\n--${boundary}--`),
     ]);
-    const res = await this.auth.request<T>({
+    return this.request<T>({
       url: `${UPLOAD_BASE}${path}?uploadType=multipart`,
       method,
       headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
       data: body,
     });
-    return res.data;
   }
 
   async createDraft(raw: string, threadId?: string) {

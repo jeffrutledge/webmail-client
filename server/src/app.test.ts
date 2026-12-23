@@ -435,3 +435,20 @@ test("serves the profile", async () => {
   });
   expect(await res.json()).toEqual({ email: "me@example.com" });
 });
+
+test("reports Gmail quota errors as rate limiting", async () => {
+  const { session } = await login();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.mocked(deps.gmail.labels).mockRejectedValueOnce(
+    Object.assign(new Error("Quota exceeded for quota metric"), {
+      response: { status: 403, data: {} },
+    }),
+  );
+  const res = await req("/api/labels", {
+    headers: { cookie: `session=${session}` },
+  });
+  expect(res.status).toBe(429);
+  expect(await res.json()).toEqual({
+    error: "Gmail rate limit reached. Try again in a minute.",
+  });
+});

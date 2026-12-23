@@ -54,8 +54,8 @@ export function createContacts({
   gmail,
   people,
   ttlMs = 60 * 60 * 1000,
-  sentLimit = 300,
-  receivedLimit = 200,
+  sentLimit = 200,
+  receivedLimit = 100,
 }: {
   gmail: Pick<GmailApi, "messageHeaders">;
   people?: PeopleApi;

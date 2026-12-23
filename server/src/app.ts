@@ -13,7 +13,7 @@ import {
 } from "./compose.js";
 import type { Config } from "./config.js";
 import type { ContactSource } from "./contacts.js";
-import type { GmailApi } from "./gmail.js";
+import { type GmailApi, isRateLimited } from "./gmail.js";
 import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
 import type { TrustedSenders } from "./trustedSenders.js";
@@ -287,6 +287,13 @@ export function createApp({
     const status = statusOf(err);
     if (status === 401 || /invalid_grant/.test(String(err))) {
       return c.json({ error: "reauth" }, 401);
+    }
+    if (isRateLimited(err)) {
+      console.warn(`Gmail rate limit: ${c.req.method} ${c.req.path}`);
+      return c.json(
+        { error: "Gmail rate limit reached. Try again in a minute." },
+        429,
+      );
     }
     console.error(err);
     if (status === 404) return c.json({ error: "not found" }, 404);
