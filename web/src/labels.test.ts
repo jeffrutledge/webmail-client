@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { labelName, pickableLabels } from "./labels.ts";
+import {
+  commonLabels,
+  labelName,
+  mergeLabelEdit,
+  pickableLabels,
+} from "./labels.ts";
 import type { Label } from "./types.ts";
 
 const sys = (id: string): Label => ({ id, name: id, type: "system" });
@@ -24,4 +29,26 @@ test("orders system labels first and hides internal ones", () => {
       sys("SENT"),
     ]).map((l) => l.id),
   ).toEqual(["INBOX", "SENT", "TRASH", "Label_1", "Label_2"]);
+});
+
+test("common labels are those on every thread", () => {
+  expect(
+    commonLabels([
+      ["Work", "b"],
+      ["work", "a", "B"],
+      ["B", "Work"],
+    ]),
+  ).toEqual(["b", "Work"]);
+  expect(commonLabels([["x"]])).toEqual(["x"]);
+  expect(commonLabels([])).toEqual([]);
+});
+
+test("editing shared labels leaves the others alone", () => {
+  const common = ["Work", "Hiring"];
+  expect(
+    mergeLabelEdit(["Work", "Hiring", "Mine"], common, ["work", "New"]),
+  ).toEqual(["Work", "Mine", "New"]);
+  expect(
+    mergeLabelEdit(["Hiring", "Work"], common, ["Hiring", "Work"]),
+  ).toEqual(["Hiring", "Work"]);
 });

@@ -41,3 +41,32 @@ export function pickableLabels(labels: Label[]): Label[] {
       return a.name.localeCompare(b.name);
     });
 }
+
+const lower = (names: string[]) => new Set(names.map((n) => n.toLowerCase()));
+
+/** User label names on every one of the threads. */
+export function commonLabels(perThread: string[][]): string[] {
+  const [first = [], ...rest] = perThread;
+  const others = rest.map(lower);
+  return first
+    .filter((n) => others.every((s) => s.has(n.toLowerCase())))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * A thread's labels after editing the labels several threads share: labels
+ * dropped from `common` are removed, new ones added, others left alone.
+ */
+export function mergeLabelEdit(
+  thread: string[],
+  common: string[],
+  edited: string[],
+): string[] {
+  const editedSet = lower(edited);
+  const removed = new Set(
+    common.map((n) => n.toLowerCase()).filter((n) => !editedSet.has(n)),
+  );
+  const kept = thread.filter((n) => !removed.has(n.toLowerCase()));
+  const keptSet = lower(kept);
+  return [...kept, ...edited.filter((n) => !keptSet.has(n.toLowerCase()))];
+}

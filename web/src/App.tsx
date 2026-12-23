@@ -21,7 +21,12 @@ import {
 } from "./format.ts";
 import { FuzzyPicker } from "./FuzzyPicker.tsx";
 import { eventToKey, KeySequencer } from "./keymap.ts";
-import { labelName, pickableLabels } from "./labels.ts";
+import {
+  labelName,
+  commonLabels,
+  mergeLabelEdit,
+  pickableLabels,
+} from "./labels.ts";
 import { replyInit, type ReplyMode } from "./reply.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
 import type {
@@ -40,8 +45,10 @@ const LabelEditor = lazy(() =>
 );
 
 interface LabelEdit {
-  threadId: string;
+  /** Each thread with its current user label names. */
+  threads: { id: string; names: string[] }[];
   subject: string;
+  /** Labels shown for editing: those every thread has. */
   current: string[];
 }
 
@@ -64,9 +71,10 @@ const HELP: [string, string][] = [
   ["gg / G", "First / last"],
   ["c", "Compose"],
   ["r / a / f", "Reply / reply all / forward"],
-  ["e", "Archive"],
+  ["x", "Select / unselect conversation (Esc clears)"],
+  ["e", "Archive (the selection, if any)"],
   ["I / U", "Mark read / unread (opening a thread marks it read)"],
-  ["L", "Edit labels"],
+  ["L", "Edit labels (of the selection: the labels they share)"],
   ["/", "Search (Gmail search syntax)"],
   ["\\fl", "Go to a label (fuzzy finder)"],
   ["gi", "Go to the inbox"],
@@ -120,6 +128,7 @@ export function App() {
   const [messageIdx, setMessageIdx] = useState(0);
   const [pane, setPane] = useState<Pane>(0);
   const [help, setHelp] = useState(false);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [shownImages, setShownImages] = useState<Set<string>>(new Set());
   const [trustedSenders, setTrustedSenders] = useState<Set<string>>(new Set());
   const frame = useRef<MessageFrameHandle>(null);
@@ -192,6 +201,15 @@ export function App() {
       current = false;
     };
   }, [view, fail]);
+
+  useEffect(() => {
+    setChecked((prev) => {
+      if (prev.size === 0) return prev;
+      const ids = new Set(threads.map((t) => t.id));
+      const next = new Set([...prev].filter((id) => ids.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [threads]);
 
   const selectedThread = threads[threadIdx];
   const selectedId = selectedThread?.id;
@@ -276,6 +294,8 @@ export function App() {
     threadIdx,
     labels,
     themedMessages: true,
+    checked: new Set<string>(),
+    help: false,
     modal: false,
   });
   live.current = {
@@ -290,6 +310,8 @@ export function App() {
     threadIdx,
     labels,
     themedMessages,
+    checked,
+    help,
     modal:
       labelPicker ||
       search !== undefined ||
@@ -419,38 +441,73 @@ export function App() {
       );
     };
     const right = () => setPane((p) => Math.min(2, p + 1) as Pane);
-    const archive = () => {
-      const { threads, threadIdx, view } = live.current;
-      const thread = threads[threadIdx];
-      if (!thread) return;
-      applyLabels(
-        thread.id,
-        thread.labelIds.filter((l) => l !== "INBOX"),
-      );
-      setNotice("Archived");
-      api.threadAction(thread.id, "archive").catch((err: unknown) => {
-        fail(err);
-        if (viewRef.current !== view) return;
-        setThreads((prev) =>
-          prev.some((t) => t.id === thread.id)
-            ? prev
-            : [...prev.slice(0, threadIdx), thread, ...prev.slice(threadIdx)],
+    /** The selected threads, or else the one under the cursor. */
+    const targets = () => {
+      const { threads, threadIdx, checked } = live.current;
+      if (checked.size > 0) {
+        return threads.flatMap((thread, index) =>
+          checked.has(thread.id) ? [{ thread, index }] : [],
         );
+      }
+      const thread = threads[threadIdx];
+      return thread ? [{ thread, index: threadIdx }] : [];
+    };
+    const toggleChecked = () => {
+      const thread = live.current.threads[live.current.threadIdx];
+      if (!thread) return;
+      setChecked((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(thread.id)) next.add(thread.id);
+        return next;
       });
     };
-    const editLabels = () => {
-      const { threads, threadIdx, labels } = live.current;
-      const thread = threads[threadIdx];
-      if (!thread) return;
-      const user = new Map(
-        labels.filter((l) => l.type === "user").map((l) => [l.id, l.name]),
+    const archive = () => {
+      const list = targets();
+      if (list.length === 0) return;
+      const { view } = live.current;
+      for (const { thread } of list) {
+        applyLabels(
+          thread.id,
+          thread.labelIds.filter((l) => l !== "INBOX"),
+        );
+      }
+      setChecked(new Set());
+      setNotice(
+        list.length === 1
+          ? "Archived"
+          : `Archived ${list.length} conversations`,
       );
+      for (const { thread, index } of list) {
+        api.threadAction(thread.id, "archive").catch((err: unknown) => {
+          fail(err);
+          if (viewRef.current !== view) return;
+          setThreads((prev) =>
+            prev.some((t) => t.id === thread.id)
+              ? prev
+              : [...prev.slice(0, index), thread, ...prev.slice(index)],
+          );
+        });
+      }
+    };
+    const editLabels = () => {
+      const list = targets();
+      if (list.length === 0) return;
+      const user = new Map(
+        live.current.labels
+          .filter((l) => l.type === "user")
+          .map((l) => [l.id, l.name]),
+      );
+      const threads = list.map(({ thread }) => ({
+        id: thread.id,
+        names: thread.labelIds.flatMap((id) => user.get(id) ?? []),
+      }));
       setLabelEdit({
-        threadId: thread.id,
-        subject: thread.subject,
-        current: thread.labelIds
-          .flatMap((id) => user.get(id) ?? [])
-          .sort((a, b) => a.localeCompare(b)),
+        threads,
+        subject:
+          list.length === 1
+            ? list[0]!.thread.subject
+            : `${list.length} conversations`,
+        current: commonLabels(threads.map((t) => t.names)),
       });
     };
     const reply = (mode: ReplyMode) => {
@@ -480,21 +537,23 @@ export function App() {
       "<leader>I": toggleTrust,
       "<leader>t": toggleMessageTheme,
       "?": () => setHelp((h) => !h),
-      "<Esc>": () => setHelp(false),
+      "<Esc>": () => {
+        if (live.current.help) setHelp(false);
+        else setChecked(new Set());
+      },
+      x: toggleChecked,
       c: () => setCompose({}),
       r: () => reply("reply"),
       a: () => reply("replyAll"),
       f: () => reply("forward"),
       e: archive,
       I: () => {
-        const thread = live.current.threads[live.current.threadIdx];
-        if (thread) markRead(thread.id, false);
+        for (const { thread } of targets()) markRead(thread.id, false);
       },
       U: () => {
-        const thread = live.current.threads[live.current.threadIdx];
-        if (!thread) return;
-        markRead(thread.id, true);
-        setPane(0);
+        const list = targets();
+        for (const { thread } of list) markRead(thread.id, true);
+        if (list.length > 0) setPane(0);
       },
       L: editLabels,
       "/": () => {
@@ -579,7 +638,11 @@ export function App() {
             />
           </form>
         )}
-        <span className="hint">? for keys</span>
+        <span className="hint">
+          {checked.size > 0
+            ? `${checked.size} selected · Esc to clear`
+            : "? for keys"}
+        </span>
       </header>
       <main className="panes">
         <section className={cls("pane", pane === 0 && "focused")} data-pane="0">
@@ -589,6 +652,7 @@ export function App() {
               className={cls(
                 "row",
                 i === threadIdx && "selected",
+                checked.has(t.id) && "checked",
                 t.unread && "unread",
               )}
               onClick={() => {
@@ -742,16 +806,23 @@ export function App() {
             onClose={() => setLabelEdit(undefined)}
             onSave={async (names) => {
               try {
-                const result = await api.setThreadLabels(
-                  labelEdit.threadId,
-                  names,
-                );
-                setLabels((prev) => [...prev, ...result.created]);
-                applyLabels(labelEdit.threadId, result.labelIds);
+                const created: Label[] = [];
+                const single = labelEdit.threads.length === 1;
+                for (const t of labelEdit.threads) {
+                  const result = await api.setThreadLabels(
+                    t.id,
+                    single
+                      ? names
+                      : mergeLabelEdit(t.names, labelEdit.current, names),
+                  );
+                  created.push(...result.created);
+                  setLabels((prev) => [...prev, ...result.created]);
+                  applyLabels(t.id, result.labelIds);
+                }
                 setLabelEdit(undefined);
                 setNotice(
-                  result.created.length
-                    ? `Labels updated; created ${result.created.map((l) => l.name).join(", ")}`
+                  created.length
+                    ? `Labels updated; created ${created.map((l) => l.name).join(", ")}`
                     : "Labels updated",
                 );
               } catch (err) {

@@ -143,6 +143,16 @@ body {
   background: var(--selected);
 }
 
+.row.checked {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.row.checked .who::before {
+  content: "✓ ";
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .row-top {
   display: flex;
   justify-content: space-between;
