@@ -9,7 +9,7 @@ The app talks to Gmail through your own OAuth client. One-time setup:
 3. **Google Auth Platform → Branding**: set the app name, user support email and developer contact email, plus an **app home page**, a **privacy policy link** and an **authorized domain**.
    - The console refuses to publish until all of these are filled in ("you must complete your configuration on the Branding page"), even with no scopes listed under Data access.
    - Nobody reviews them for an unverified personal app, but they must be real public pages on a domain you control, such as your own domain or `<user>.github.io`. Add that domain under authorized domains.
-   - [`privacy.md`](privacy.md) and [`terms.md`](terms.md) in this folder are written for this: a single-user client that runs on your own machine and keeps mail and tokens there.
+   - [`privacy.md`](privacy.md) and [`terms.md`](terms.md) in this folder are written for this: a single-user client that runs on your own machine and keeps mail and tokens there. To host them, enable GitHub Pages on your fork (**Settings → Pages → Deploy from a branch → `main`, `/docs`**). The URLs are then `https://<user>.github.io/webmail-client/` (home page) and `.../privacy.html`, with `<user>.github.io` as the authorized domain.
 4. **Google Auth Platform → Audience**: user type **External**, then **Publish app** so the status is **In production**.
    - Do not leave it in Testing: for External apps in Testing, refresh tokens expire after 7 days and you would have to log in weekly.
    - You do not need Google's verification for personal use. You will see a "Google hasn't verified this app" screen when you log in; click **Advanced → Go to (app name)**.
