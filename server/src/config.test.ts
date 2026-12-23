@@ -37,3 +37,10 @@ test("expands ~ in TRUSTED_SENDERS_FILE", () => {
   expect(config.trustedSendersFile).toBe(join(homedir(), "repo/trusted.txt"));
   expect(readConfig({ DEMO: "1" }).trustedSendersFile).toBeUndefined();
 });
+
+test("expands ~ in THEME_FILE", () => {
+  expect(readConfig({ DEMO: "1", THEME_FILE: "~/theme.css" }).themeFile).toBe(
+    join(homedir(), "theme.css"),
+  );
+  expect(readConfig({ DEMO: "1" }).themeFile).toBeUndefined();
+});

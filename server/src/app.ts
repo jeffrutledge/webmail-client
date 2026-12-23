@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -20,7 +21,7 @@ import { parseLabelNames, setThreadLabels } from "./threadLabels.js";
 import type { TrustedSenders } from "./trustedSenders.js";
 
 export interface Deps {
-  config: Pick<Config, "port" | "appOrigin">;
+  config: Pick<Config, "port" | "appOrigin" | "themeFile">;
   store: Store;
   oauth: Pick<OAuth2Client, "generateAuthUrl" | "getToken" | "setCredentials">;
   gmail: GmailApi;
@@ -92,6 +93,23 @@ export function createApp({
     }
     await next();
   };
+
+  app.get("/theme.css", async (c) => {
+    let css = "";
+    if (config.themeFile) {
+      try {
+        css = await readFile(config.themeFile, "utf8");
+      } catch (err) {
+        console.warn(`THEME_FILE: ${String(err)}`);
+        css = "/* THEME_FILE could not be read */";
+      }
+    }
+    return c.body(css, 200, {
+      "Content-Type": "text/css; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
 
   app.get("/auth/login", (c) => {
     const state = randomToken();

@@ -1,0 +1,63 @@
+/*
+ * Example theme for webmail-client. Point THEME_FILE at a copy of this file
+ * (see docs/setup.md). It is loaded after the app's own styles and re-read on
+ * every page load, so edits apply when you reload.
+ *
+ * Every variable is optional: delete the ones you don't change. Values are the
+ * defaults. Variables defined from other variables (e.g. --match) follow them
+ * unless you set them too.
+ */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-alt: #f6f8fc;
+  --fg: #1f1f1f;
+  --muted: #5f6368;
+  --border: #e0e3e7;
+  --accent: #0b57d0;
+  --selected: #d3e3fd;
+  --selected-dim: #eceff3;
+  --accent-fg: #ffffff;
+  --match: var(--accent);
+  --chip-bg: var(--selected-dim);
+  --chip-fg: var(--muted);
+  --error-bg: #b3261e;
+  --error-fg: #ffffff;
+  --message-bg: #ffffff;
+  --overlay: rgb(0 0 0 / 40%);
+  --shadow: rgb(0 0 0 / 30%);
+  --cursor: var(--fg);
+  --syntax-heading: var(--accent);
+  --syntax-emphasis: var(--fg);
+  --syntax-link: var(--accent);
+  --syntax-code: #b3261e;
+  --syntax-quote: var(--muted);
+  --syntax-markup: var(--muted);
+}
+
+/* Dark mode overrides, used when the system prefers a dark color scheme. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b1f;
+    --bg-alt: #232328;
+    --fg: #e3e3e3;
+    --muted: #9aa0a6;
+    --border: #34343a;
+    --accent: #a8c7fa;
+    --selected: #0f3a7a;
+    --selected-dim: #2d2d33;
+    --accent-fg: #062e6f;
+    --shadow: rgb(0 0 0 / 60%);
+    --syntax-code: #f2b8b5;
+  }
+}
+
+/*
+ * Notes:
+ * --message-bg is the background behind email bodies. Most HTML email assumes
+ *   a white page with dark text, so a dark value makes many messages unreadable.
+ * --cursor colors the editor cursor, including vim's block cursor.
+ * --syntax-* color Markdown in the compose editor: --syntax-markup is the
+ *   punctuation (#, *, >, `), the others the text it marks up.
+ */

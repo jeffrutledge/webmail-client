@@ -60,3 +60,8 @@ APP_ORIGIN=http://localhost:8787 npm start   # open http://localhost:8787
 | `APP_ORIGIN`                | `http://localhost:5173` | Origin the browser uses; the OAuth redirect URI is built from it                                                                                                                                |
 | `DATA_DIR`                  | `./data`                | Where the refresh token and sessions are stored (mode 0600)                                                                                                                                     |
 | `TRUSTED_SENDERS_FILE`      | —                       | Keep the "always show images" sender list in this text file (one address per line) instead of the state file, e.g. inside a git-tracked config repo. `~` is expanded. Re-read on every request. |
+| `THEME_FILE`                | —                       | CSS file that overrides the app's colors. Start from [`theme-example.css`](theme-example.css), which lists every variable. `~` is expanded. Re-read on every page load.                         |
+
+## Colors
+
+Every color is a CSS variable. To change them, copy [`theme-example.css`](theme-example.css), keep the variables you want to change, and set `THEME_FILE` to the copy's path. Reload the page after editing it. Put light-mode values in the plain `:root` block and dark-mode ones in the `@media (prefers-color-scheme: dark)` block.

@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -489,4 +489,21 @@ test("sets a thread's labels and archives", async () => {
     [],
     ["INBOX"],
   );
+});
+
+test("serves THEME_FILE as css without a session", async () => {
+  expect(await (await req("/theme.css")).text()).toBe("");
+
+  const file = join(await mkdtemp(join(tmpdir(), "theme-")), "theme.css");
+  await writeFile(file, ":root { --accent: hotpink; }");
+  deps.config.themeFile = file;
+  app = createApp(deps);
+  const res = await req("/theme.css");
+  expect(res.headers.get("content-type")).toBe("text/css; charset=utf-8");
+  expect(await res.text()).toBe(":root { --accent: hotpink; }");
+
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  deps.config.themeFile = `${file}.missing`;
+  app = createApp(deps);
+  expect(await (await req("/theme.css")).text()).toContain("could not be read");
 });

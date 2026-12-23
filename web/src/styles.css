@@ -8,6 +8,22 @@
   --accent: #0b57d0;
   --selected: #d3e3fd;
   --selected-dim: #eceff3;
+  --accent-fg: #ffffff;
+  --match: var(--accent);
+  --chip-bg: var(--selected-dim);
+  --chip-fg: var(--muted);
+  --error-bg: #b3261e;
+  --error-fg: #ffffff;
+  --message-bg: #ffffff;
+  --overlay: rgb(0 0 0 / 40%);
+  --shadow: rgb(0 0 0 / 30%);
+  --cursor: var(--fg);
+  --syntax-heading: var(--accent);
+  --syntax-emphasis: var(--fg);
+  --syntax-link: var(--accent);
+  --syntax-code: #b3261e;
+  --syntax-quote: var(--muted);
+  --syntax-markup: var(--muted);
   font:
     14px/1.4 system-ui,
     sans-serif;
@@ -23,6 +39,9 @@
     --accent: #a8c7fa;
     --selected: #0f3a7a;
     --selected-dim: #2d2d33;
+    --accent-fg: #062e6f;
+    --shadow: rgb(0 0 0 / 60%);
+    --syntax-code: #f2b8b5;
   }
 }
 
@@ -52,7 +71,7 @@ body {
   padding: 10px 20px;
   border-radius: 20px;
   background: var(--accent);
-  color: var(--bg);
+  color: var(--accent-fg);
   text-decoration: none;
   font-weight: 500;
 }
@@ -210,13 +229,13 @@ body {
   flex: 1;
   width: 100%;
   border: none;
-  background: #fff;
+  background: var(--message-bg);
 }
 
 .statusline {
   padding: 4px 16px;
-  background: #b3261e;
-  color: #fff;
+  background: var(--error-bg);
+  color: var(--error-fg);
   font-size: 13px;
 }
 
@@ -225,7 +244,7 @@ body {
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 40%);
+  background: var(--overlay);
 }
 
 .help {
@@ -233,7 +252,7 @@ body {
   padding: 16px 24px;
   border-radius: 12px;
   background: var(--bg);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+  box-shadow: 0 8px 32px var(--shadow);
 }
 
 .help h2 {
@@ -320,7 +339,7 @@ kbd {
 
 mark {
   background: none;
-  color: var(--accent);
+  color: var(--match);
   font-weight: 700;
 }
 
@@ -336,7 +355,7 @@ mark {
   max-height: 60vh;
   border-radius: 12px;
   background: var(--bg);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+  box-shadow: 0 8px 32px var(--shadow);
   overflow: hidden;
 }
 
@@ -395,7 +414,7 @@ mark {
   height: min(760px, 90vh);
   border-radius: 12px;
   background: var(--bg);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+  box-shadow: 0 8px 32px var(--shadow);
   overflow: hidden;
 }
 
@@ -454,7 +473,7 @@ mark {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  box-shadow: 0 4px 16px var(--shadow);
 }
 
 .editor {
@@ -473,7 +492,7 @@ mark {
 .compose button.send {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--bg);
+  color: var(--accent-fg);
   font-weight: 600;
 }
 
@@ -488,7 +507,7 @@ mark {
 }
 
 .compose button.send kbd {
-  border-color: rgb(255 255 255 / 45%);
+  border-color: color-mix(in srgb, var(--accent-fg) 45%, transparent);
   background: transparent;
   color: inherit;
 }
@@ -514,8 +533,8 @@ mark {
   margin-left: 8px;
   padding: 0 8px;
   border-radius: 10px;
-  background: var(--selected-dim);
-  color: var(--muted);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
   font-size: 12px;
   font-weight: 500;
   vertical-align: middle;
@@ -528,7 +547,7 @@ mark {
   height: min(420px, 60vh);
   border-radius: 12px;
   background: var(--bg);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+  box-shadow: 0 8px 32px var(--shadow);
   overflow: hidden;
 }
 

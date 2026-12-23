@@ -9,7 +9,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    proxy: { "/api": backend, "/auth": backend },
+    proxy: { "/api": backend, "/auth": backend, "/theme.css": backend },
   },
   test: {
     environmentOptions: {

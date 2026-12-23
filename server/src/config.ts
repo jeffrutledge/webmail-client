@@ -14,6 +14,7 @@ export interface Config {
   webDist: string;
   demo: boolean;
   trustedSendersFile?: string;
+  themeFile?: string;
 }
 
 export function loadConfig(): Config {
@@ -38,6 +39,9 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     return value;
   };
 
+  const path = (value: string) =>
+    resolve(value.replace(/^~(?=\/|$)/, homedir()));
+
   return {
     clientId: required("GOOGLE_CLIENT_ID"),
     clientSecret: required("GOOGLE_CLIENT_SECRET"),
@@ -49,11 +53,8 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     webDist: resolve(repoRoot, "web/dist"),
     demo,
     ...(env.TRUSTED_SENDERS_FILE
-      ? {
-          trustedSendersFile: resolve(
-            env.TRUSTED_SENDERS_FILE.replace(/^~(?=\/|$)/, homedir()),
-          ),
-        }
+      ? { trustedSendersFile: path(env.TRUSTED_SENDERS_FILE) }
       : {}),
+    ...(env.THEME_FILE ? { themeFile: path(env.THEME_FILE) } : {}),
   };
 }

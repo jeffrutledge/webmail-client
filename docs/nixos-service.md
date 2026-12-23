@@ -11,6 +11,7 @@ environment variables, so this is almost entirely Nix work.
 | Writable state (token)    | `DATA_DIR`. `state.json` is written atomically with mode 0600           |
 | Port / origin             | `PORT`, `APP_ORIGIN` (set to `http://localhost:<port>` in production)   |
 | Trusted senders in a repo | `TRUSTED_SENDERS_FILE` (expands `~`, written in place, re-read live)    |
+| Theme in a repo           | `THEME_FILE` (expands `~`, read-only, re-read on each page load)        |
 | Static frontend           | served from `web/dist`, found relative to the server's own install path |
 
 The refresh token is created at runtime by the one-time browser login, so it
@@ -51,8 +52,10 @@ recommended unless token isolation matters more than the synced file.
    - `clientIdFile`, `clientSecretFile`: agenix paths
    - `trustedSendersFile`: string path (not a Nix path, so it isn't copied to
      the store), e.g. `"~/nixos/nixos-config-private/webmail/trusted-senders.txt"`
+   - `themeFile`: optional string path to a CSS theme (see
+     `docs/theme-example.css`); sets `THEME_FILE`
    - Unit: `ExecStart` the wrapper; `Environment` = `PORT`, `APP_ORIGIN`,
-     `DATA_DIR=%S/webmail-client`, `TRUSTED_SENDERS_FILE`,
+     `DATA_DIR=%S/webmail-client`, `TRUSTED_SENDERS_FILE`, `THEME_FILE`,
      `GOOGLE_CLIENT_*_FILE`; `StateDirectory=webmail-client`;
      `Restart=on-failure`; `WantedBy=default.target`.
    - Light hardening that still allows writing the repo file: `PrivateTmp`,

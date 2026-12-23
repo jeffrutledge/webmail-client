@@ -1,9 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import {
-  defaultHighlightStyle,
-  syntaxHighlighting,
-} from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
@@ -11,6 +8,7 @@ import {
   keymap,
   placeholder,
 } from "@codemirror/view";
+import { tags as t } from "@lezer/highlight";
 import { getCM, Vim, vim } from "@replit/codemirror-vim";
 import { useEffect, useRef } from "react";
 
@@ -49,14 +47,39 @@ const theme = EditorView.theme({
     fontSize: "13px",
     lineHeight: "1.5",
   },
-  ".cm-content": { padding: "12px 16px", caretColor: "var(--fg)" },
-  ".cm-cursor": { borderLeftColor: "var(--fg)" },
+  ".cm-content": { padding: "12px 16px", caretColor: "var(--cursor)" },
+  ".cm-cursor": { borderLeftColor: "var(--cursor)" },
+  ".cm-fat-cursor": {
+    background: "var(--cursor) !important",
+    color: "var(--bg) !important",
+  },
+  "&:not(.cm-focused) .cm-fat-cursor": {
+    background: "none !important",
+    outline: "solid 1px var(--cursor) !important",
+  },
+  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
+    background: "var(--selected) !important",
+  },
   ".cm-panels": {
     backgroundColor: "var(--bg-alt)",
     color: "var(--fg)",
   },
   ".cm-panels input": { color: "var(--fg)" },
 });
+
+const markdownHighlight = HighlightStyle.define([
+  { tag: t.heading, fontWeight: "bold", color: "var(--syntax-heading)" },
+  { tag: t.strong, fontWeight: "bold", color: "var(--syntax-emphasis)" },
+  { tag: t.emphasis, fontStyle: "italic", color: "var(--syntax-emphasis)" },
+  { tag: t.strikethrough, textDecoration: "line-through" },
+  { tag: [t.link, t.url], color: "var(--syntax-link)" },
+  { tag: t.monospace, color: "var(--syntax-code)" },
+  { tag: t.quote, color: "var(--syntax-quote)" },
+  {
+    tag: [t.processingInstruction, t.contentSeparator, t.meta],
+    color: "var(--syntax-markup)",
+  },
+]);
 
 interface Props {
   initialDoc: string;
@@ -120,7 +143,7 @@ export function Editor({
           ...(useMarkdown
             ? [
                 markdown({ addKeymap: false }),
-                syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+                syntaxHighlighting(markdownHighlight),
               ]
             : []),
           EditorView.lineWrapping,
