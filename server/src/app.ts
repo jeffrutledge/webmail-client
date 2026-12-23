@@ -16,6 +16,7 @@ import type { ContactSource } from "./contacts.js";
 import { type GmailApi, isRateLimited } from "./gmail.js";
 import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
+import { parseLabelNames, setThreadLabels } from "./threadLabels.js";
 import type { TrustedSenders } from "./trustedSenders.js";
 
 export interface Deps {
@@ -269,6 +270,17 @@ export function createApp({
   api.get("/threads/:id", async (c) =>
     c.json(await gmail.getThread(c.req.param("id"))),
   );
+  api.put("/threads/:id/labels", async (c) => {
+    const names = parseLabelNames(await c.req.json().catch(() => undefined));
+    if (typeof names === "string") return c.json({ error: names }, 400);
+    const result = await setThreadLabels(gmail, c.req.param("id"), names);
+    if ("error" in result) return c.json({ error: result.error }, 400);
+    return c.json(result);
+  });
+  api.post("/threads/:id/archive", async (c) => {
+    await gmail.modifyThreadLabels(c.req.param("id"), [], ["INBOX"]);
+    return c.body(null, 204);
+  });
   api.get("/messages/:id/attachments/:attachmentId/image", async (c) => {
     const bytes = await gmail.attachment(
       c.req.param("id"),

@@ -68,6 +68,25 @@ const IMAGE_DEMO_HTML = `
   <div style="background-image: url(https://images.example.invalid/bg.png); padding: 8px">styled div</div>
   <img src="https://tracker.example.invalid/open.gif" width="1" height="1">`;
 
+const LABELS: Label[] = [
+  { id: "INBOX", name: "INBOX", type: "system" },
+  { id: "STARRED", name: "STARRED", type: "system" },
+  { id: "IMPORTANT", name: "IMPORTANT", type: "system" },
+  { id: "SENT", name: "SENT", type: "system" },
+  { id: "DRAFT", name: "DRAFT", type: "system" },
+  { id: "SPAM", name: "SPAM", type: "system" },
+  { id: "TRASH", name: "TRASH", type: "system" },
+  { id: "UNREAD", name: "UNREAD", type: "system" },
+  { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL", type: "system" },
+  { id: "CATEGORY_UPDATES", name: "CATEGORY_UPDATES", type: "system" },
+  { id: "Label_1", name: "Receipts", type: "user" },
+  { id: "Label_2", name: "Travel", type: "user" },
+  { id: "Label_3", name: "Work", type: "user" },
+  { id: "Label_4", name: "Work/Hiring", type: "user" },
+  { id: "Label_5", name: "Work/Projects/Apollo", type: "user" },
+  { id: "Label_6", name: "Family", type: "user" },
+];
+
 function buildThread(i: number): ThreadDetail {
   const id = `demo-thread-${i}`;
   const subject = `${TOPICS[i % TOPICS.length]} (${i + 1})`;
@@ -82,6 +101,9 @@ function buildThread(i: number): ThreadDetail {
       labelIds: [
         "INBOX",
         ...(i % 3 === 0 && j === count - 1 ? ["UNREAD"] : []),
+        ...LABELS.flatMap((l, k) =>
+          l.type === "user" && i % (k + 2) === 0 ? [l.id] : [],
+        ),
       ],
       from,
       replyTo: "",
@@ -127,33 +149,9 @@ function buildThread(i: number): ThreadDetail {
 
 const THREADS = Array.from({ length: THREAD_COUNT }, (_, i) => buildThread(i));
 
-const LABELS: Label[] = [
-  { id: "INBOX", name: "INBOX", type: "system" },
-  { id: "STARRED", name: "STARRED", type: "system" },
-  { id: "IMPORTANT", name: "IMPORTANT", type: "system" },
-  { id: "SENT", name: "SENT", type: "system" },
-  { id: "DRAFT", name: "DRAFT", type: "system" },
-  { id: "SPAM", name: "SPAM", type: "system" },
-  { id: "TRASH", name: "TRASH", type: "system" },
-  { id: "UNREAD", name: "UNREAD", type: "system" },
-  { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL", type: "system" },
-  { id: "CATEGORY_UPDATES", name: "CATEGORY_UPDATES", type: "system" },
-  { id: "Label_1", name: "Receipts", type: "user" },
-  { id: "Label_2", name: "Travel", type: "user" },
-  { id: "Label_3", name: "Work", type: "user" },
-  { id: "Label_4", name: "Work/Hiring", type: "user" },
-  { id: "Label_5", name: "Work/Projects/Apollo", type: "user" },
-  { id: "Label_6", name: "Family", type: "user" },
-];
-
-function inLabel(t: ThreadDetail, i: number, labelId: string): boolean {
-  if (labelId === "INBOX") return true;
+function inLabel(t: ThreadDetail, labelId: string): boolean {
   if (labelId === "SENT") return t.messages.some((m) => m.from === ME);
-  if (labelId === "UNREAD") {
-    return t.messages.some((m) => m.labelIds.includes("UNREAD"));
-  }
-  const k = LABELS.findIndex((l) => l.id === labelId);
-  return k > 0 && i % (k + 2) === 0;
+  return t.messages.some((m) => m.labelIds.includes(labelId));
 }
 
 function matches(t: ThreadDetail, q: string): boolean {
@@ -193,7 +191,7 @@ export class DemoGmail implements GmailApi {
     pageToken,
   }: ListThreadsOptions): Promise<ThreadPage> {
     const all = THREADS.filter(
-      (t, i) => (!labelId || inLabel(t, i, labelId)) && (!q || matches(t, q)),
+      (t) => (!labelId || inLabel(t, labelId)) && (!q || matches(t, q)),
     );
     const start = Number(pageToken ?? 0);
     const slice = all.slice(start, start + PAGE_SIZE);
@@ -243,6 +241,33 @@ export class DemoGmail implements GmailApi {
       .filter((m) => (m.from === ME) === sent)
       .slice(0, max)
       .map((m) => ({ from: m.from, to: m.to, cc: m.cc }));
+  }
+
+  async threadLabelIds(id: string) {
+    const thread = await this.getThread(id);
+    return [...new Set(thread.messages.flatMap((m) => m.labelIds))];
+  }
+
+  async modifyThreadLabels(id: string, add: string[], remove: string[]) {
+    const thread = await this.getThread(id);
+    for (const m of thread.messages) {
+      m.labelIds = [
+        ...m.labelIds.filter((l) => !remove.includes(l) && !add.includes(l)),
+        ...add,
+      ];
+    }
+    console.log(`demo: ${id} +[${add}] -[${remove}]`);
+  }
+
+  async createLabel(name: string) {
+    const label: Label = {
+      id: `Label_${LABELS.length + 1}`,
+      name,
+      type: "user",
+    };
+    LABELS.push(label);
+    console.log(`demo: created label ${name}`);
+    return label;
   }
 
   async createDraft(raw: string) {

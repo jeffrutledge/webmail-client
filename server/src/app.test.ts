@@ -67,6 +67,13 @@ beforeEach(async () => {
       deleteDraft: vi.fn(async () => {}),
       sendDraft: vi.fn(async () => {}),
       sendMessage: vi.fn(async () => {}),
+      threadLabelIds: vi.fn(async () => ["INBOX", "Label_1"]),
+      modifyThreadLabels: vi.fn(async () => {}),
+      createLabel: vi.fn(async (name: string) => ({
+        id: "Label_new",
+        name,
+        type: "user" as const,
+      })),
     },
     trusted: stateTrustedSenders(store),
     contacts: {
@@ -451,4 +458,35 @@ test("reports Gmail quota errors as rate limiting", async () => {
   expect(await res.json()).toEqual({
     error: "Gmail rate limit reached. Try again in a minute.",
   });
+});
+
+test("sets a thread's labels and archives", async () => {
+  const { session } = await login();
+  const headers = {
+    cookie: `session=${session}`,
+    origin: `http://${HOST}`,
+    "content-type": "application/json",
+  };
+  const put = (body: unknown) =>
+    req("/api/threads/t1/labels", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(body),
+    });
+
+  const res = await put({ names: ["Travel"] });
+  expect(await res.json()).toEqual({
+    labelIds: ["INBOX", "Label_1", "Label_new"],
+    created: [{ id: "Label_new", name: "Travel", type: "user" }],
+  });
+  expect((await put({ names: "x" })).status).toBe(400);
+
+  expect(
+    (await req("/api/threads/t1/archive", { method: "POST", headers })).status,
+  ).toBe(204);
+  expect(deps.gmail.modifyThreadLabels).toHaveBeenLastCalledWith(
+    "t1",
+    [],
+    ["INBOX"],
+  );
 });

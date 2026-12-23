@@ -59,6 +59,13 @@ export interface GmailApi {
   deleteDraft(id: string): Promise<void>;
   sendDraft(id: string): Promise<void>;
   sendMessage(raw: string, threadId?: string): Promise<void>;
+  threadLabelIds(id: string): Promise<string[]>;
+  modifyThreadLabels(
+    id: string,
+    add: string[],
+    remove: string[],
+  ): Promise<void>;
+  createLabel(name: string): Promise<Label>;
 }
 
 async function mapLimit<T, R>(
@@ -181,6 +188,30 @@ export class Gmail implements GmailApi {
       [["format", "full"]],
     );
     return { id: t.id, messages: (t.messages ?? []).map(toMessageView) };
+  }
+
+  async threadLabelIds(id: string) {
+    const t = await this.get<GmailThread>(
+      `/threads/${encodeURIComponent(id)}`,
+      [["format", "minimal"]],
+    );
+    return [...new Set((t.messages ?? []).flatMap((m) => m.labelIds ?? []))];
+  }
+
+  async modifyThreadLabels(id: string, add: string[], remove: string[]) {
+    await this.call("POST", `/threads/${encodeURIComponent(id)}/modify`, {
+      addLabelIds: add,
+      removeLabelIds: remove,
+    });
+  }
+
+  async createLabel(name: string) {
+    const l = await this.call<GmailLabel>("POST", "/labels", {
+      name,
+      labelListVisibility: "labelShow",
+      messageListVisibility: "show",
+    });
+    return { id: l.id, name: l.name, type: l.type };
   }
 
   async getMessage(id: string) {
