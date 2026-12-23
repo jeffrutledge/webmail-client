@@ -33,7 +33,16 @@ async function request<T>(
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-const getJson = <T>(path: string) => request<T>("GET", path);
+const inFlight = new Map<string, Promise<unknown>>();
+
+/** Identical GETs already in flight share one request (React runs effects twice in dev). */
+function getJson<T>(path: string): Promise<T> {
+  const pending = inFlight.get(path);
+  if (pending) return pending as Promise<T>;
+  const p = request<T>("GET", path).finally(() => inFlight.delete(path));
+  inFlight.set(path, p);
+  return p;
+}
 
 const trustedSenderPath = (address: string) =>
   `/api/trusted-senders/${encodeURIComponent(address)}`;

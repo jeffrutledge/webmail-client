@@ -134,15 +134,20 @@ export function App() {
       .catch(fail);
   }, [auth, fail]);
 
+  const contactsLoaded = useRef(false);
   useEffect(() => {
-    if (auth !== "in") return;
+    if (auth !== "in" || compose === undefined || contactsLoaded.current) {
+      return;
+    }
+    contactsLoaded.current = true;
     api
       .contacts()
       .then(setContacts)
       .catch((err: unknown) => {
+        contactsLoaded.current = false;
         if (err instanceof AuthError) setAuth("out");
       });
-  }, [auth]);
+  }, [auth, compose]);
 
   useEffect(() => {
     if (!notice) return;
