@@ -84,6 +84,7 @@ function buildThread(i: number): ThreadDetail {
         ...(i % 3 === 0 && j === count - 1 ? ["UNREAD"] : []),
       ],
       from,
+      replyTo: "",
       to: from === ME ? PEOPLE[i % PEOPLE.length]! : ME,
       cc: "",
       subject: j === 0 ? subject : `Re: ${subject}`,
@@ -219,6 +220,16 @@ export class DemoGmail implements GmailApi {
     const thread = THREADS.find((t) => t.id === id);
     if (!thread) throw Object.assign(new Error("not found"), { status: 404 });
     return thread;
+  }
+
+  async getMessage(id: string): Promise<MessageView> {
+    const message = THREADS.flatMap((t) => t.messages).find((m) => m.id === id);
+    if (!message) throw Object.assign(new Error("not found"), { status: 404 });
+    return message;
+  }
+
+  async profile() {
+    return { email: "me@example.com" };
   }
 
   async attachment(): Promise<Uint8Array> {

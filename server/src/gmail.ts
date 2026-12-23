@@ -1,9 +1,18 @@
 import type { OAuth2Client } from "google-auth-library";
-import type { Label, ThreadDetail, ThreadPage } from "./api-types.js";
+import type {
+  Label,
+  MessageView,
+  Profile,
+  ThreadDetail,
+  ThreadPage,
+} from "./api-types.js";
 import type { GmailLabel, GmailMessage, GmailThread } from "./gmail-types.js";
 import { toMessageView, toThreadSummary } from "./mime.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
+const UPLOAD_BASE = "https://gmail.googleapis.com/upload/gmail/v1/users/me";
+/** Larger messages (e.g. forwards with attachments) go through the upload endpoint. */
+const UPLOAD_THRESHOLD = 4 * 1024 * 1024;
 const SUMMARY_HEADERS = ["Subject", "From", "To", "Date"];
 
 export interface ListThreadsOptions {
@@ -16,6 +25,8 @@ export interface GmailApi {
   labels(): Promise<Label[]>;
   listThreads(opts: ListThreadsOptions): Promise<ThreadPage>;
   getThread(id: string): Promise<ThreadDetail>;
+  getMessage(id: string): Promise<MessageView>;
+  profile(): Promise<Profile>;
   attachment(messageId: string, attachmentId: string): Promise<Uint8Array>;
   /** Up to `max` messages matching `q`, as maps of the requested headers. */
   messageHeaders(
@@ -115,6 +126,19 @@ export class Gmail implements GmailApi {
     return { id: t.id, messages: (t.messages ?? []).map(toMessageView) };
   }
 
+  async getMessage(id: string) {
+    return toMessageView(
+      await this.get<GmailMessage>(`/messages/${encodeURIComponent(id)}`, [
+        ["format", "full"],
+      ]),
+    );
+  }
+
+  async profile() {
+    const res = await this.get<{ emailAddress: string }>("/profile");
+    return { email: res.emailAddress };
+  }
+
   async attachment(messageId: string, attachmentId: string) {
     const res = await this.get<{ data: string }>(
       `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
@@ -151,17 +175,49 @@ export class Gmail implements GmailApi {
     );
   }
 
-  async createDraft(raw: string, threadId?: string) {
-    const res = await this.call<{ id: string }>("POST", "/drafts", {
-      message: { raw, threadId },
+  private async upload<T>(
+    method: "POST" | "PUT",
+    path: string,
+    raw: string,
+    metadata: unknown,
+  ): Promise<T> {
+    const boundary = `upload_${Date.now().toString(36)}`;
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+          `--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n`,
+      ),
+      Buffer.from(raw, "base64url"),
+      Buffer.from(`\r\n--${boundary}--`),
+    ]);
+    const res = await this.auth.request<T>({
+      url: `${UPLOAD_BASE}${path}?uploadType=multipart`,
+      method,
+      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+      data: body,
     });
+    return res.data;
+  }
+
+  async createDraft(raw: string, threadId?: string) {
+    const res =
+      raw.length > UPLOAD_THRESHOLD
+        ? await this.upload<{ id: string }>("POST", "/drafts", raw, {
+            message: { threadId },
+          })
+        : await this.call<{ id: string }>("POST", "/drafts", {
+            message: { raw, threadId },
+          });
     return { id: res.id };
   }
 
   async updateDraft(id: string, raw: string, threadId?: string) {
-    await this.call("PUT", `/drafts/${encodeURIComponent(id)}`, {
-      message: { raw, threadId },
-    });
+    const path = `/drafts/${encodeURIComponent(id)}`;
+    if (raw.length > UPLOAD_THRESHOLD) {
+      await this.upload("PUT", path, raw, { id, message: { threadId } });
+    } else {
+      await this.call("PUT", path, { message: { raw, threadId } });
+    }
   }
 
   async deleteDraft(id: string) {
@@ -173,6 +229,10 @@ export class Gmail implements GmailApi {
   }
 
   async sendMessage(raw: string, threadId?: string) {
-    await this.call("POST", "/messages/send", { raw, threadId });
+    if (raw.length > UPLOAD_THRESHOLD) {
+      await this.upload("POST", "/messages/send", raw, { threadId });
+    } else {
+      await this.call("POST", "/messages/send", { raw, threadId });
+    }
   }
 }

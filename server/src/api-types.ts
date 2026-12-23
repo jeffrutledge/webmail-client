@@ -13,6 +13,7 @@ export interface MessageView {
   threadId: string;
   labelIds: string[];
   from: string;
+  replyTo: string;
   to: string;
   cc: string;
   subject: string;
@@ -62,6 +63,17 @@ export interface OutgoingMessage {
   threadId?: string;
   inReplyTo?: string;
   references?: string;
+  /** Appends this message Gmail-style: quoted for a reply, inline with its attachments for a forward. */
+  quote?: Quote;
+}
+
+export interface Quote {
+  messageId: string;
+  mode: "reply" | "forward";
+}
+
+export interface Profile {
+  email: string;
 }
 
 export interface Contact {

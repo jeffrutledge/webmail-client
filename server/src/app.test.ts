@@ -29,6 +29,37 @@ beforeEach(async () => {
       ]),
       listThreads: vi.fn(async () => ({ threads: [] })),
       getThread: vi.fn(async (id: string) => ({ id, messages: [] })),
+      getMessage: vi.fn(async (id: string) => ({
+        id,
+        threadId: "t1",
+        labelIds: [],
+        from: "Ada <ada@example.com>",
+        replyTo: "",
+        to: "me@example.com",
+        cc: "",
+        subject: "Plans",
+        date: "2026-12-01T12:00:00.000Z",
+        snippet: "",
+        messageId: "<m1@example.com>",
+        references: "",
+        html: "<html><body><p>Original <b>text</b></p></body></html>",
+        attachments: [
+          {
+            filename: "logo.png",
+            mimeType: "image/png",
+            size: 3,
+            attachmentId: "inl",
+            contentId: "logo@x",
+          },
+          {
+            filename: "report.pdf",
+            mimeType: "application/pdf",
+            size: 3,
+            attachmentId: "pdf",
+          },
+        ],
+      })),
+      profile: vi.fn(async () => ({ email: "me@example.com" })),
       attachment: vi.fn(async () => new Uint8Array()),
       messageHeaders: vi.fn(async () => []),
       createDraft: vi.fn(async () => ({ id: "d1" })),
@@ -347,4 +378,60 @@ test("serves contacts", async () => {
     headers: { cookie: `session=${session}` },
   });
   expect(await res.json()).toEqual([{ name: "Ada", email: "ada@example.com" }]);
+});
+
+test("replies and forwards quote the original from Gmail", async () => {
+  const { session } = await login();
+  vi.mocked(deps.gmail.attachment).mockImplementation(async (_m, id) =>
+    new TextEncoder().encode(id),
+  );
+  const post = (quote: unknown) =>
+    req("/api/send", {
+      method: "POST",
+      headers: {
+        cookie: `session=${session}`,
+        origin: `http://${HOST}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        to: "ada@example.com",
+        cc: "",
+        bcc: "",
+        subject: "Re: Plans",
+        body: "Sounds good",
+        quote,
+      }),
+    });
+  const sentMime = (n: number) =>
+    Buffer.from(
+      vi.mocked(deps.gmail.sendMessage).mock.calls[n]![0],
+      "base64url",
+    ).toString();
+
+  expect((await post({ messageId: "m1", mode: "reply" })).status).toBe(204);
+  const reply = sentMime(0);
+  expect(reply).toContain("multipart/related");
+  expect(reply).not.toContain("multipart/mixed");
+  expect(reply).toContain("Content-ID: <logo@x>");
+  expect(deps.gmail.attachment).toHaveBeenCalledWith("m1", "inl");
+  expect(deps.gmail.attachment).not.toHaveBeenCalledWith("m1", "pdf");
+
+  expect((await post({ messageId: "m1", mode: "forward" })).status).toBe(204);
+  const forward = sentMime(1);
+  expect(forward).toContain("multipart/mixed");
+  expect(forward).toContain('filename="report.pdf"');
+
+  expect((await post({ messageId: "m1", mode: "reply" })).status).toBe(204);
+  expect(deps.gmail.getMessage).toHaveBeenCalledTimes(2);
+
+  expect((await post({ messageId: "../x", mode: "reply" })).status).toBe(400);
+  expect((await post({ messageId: "m1", mode: "bounce" })).status).toBe(400);
+});
+
+test("serves the profile", async () => {
+  const { session } = await login();
+  const res = await req("/api/profile", {
+    headers: { cookie: `session=${session}` },
+  });
+  expect(await res.json()).toEqual({ email: "me@example.com" });
 });

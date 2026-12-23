@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { marked } from "marked";
 import { formatAddress, parseAddress, splitAddressList } from "./addresses.js";
-import type { OutgoingMessage } from "./api-types.js";
+import type { MessageView, OutgoingMessage, Quote } from "./api-types.js";
 
 const MAX_BODY = 1_000_000;
 
@@ -41,12 +41,26 @@ export function parseOutgoing(
       if (!parseAddress(part)) return `Invalid address: ${part}`;
     }
   }
+  let quote: Quote | undefined;
+  if (o.quote !== undefined && o.quote !== null) {
+    const q = o.quote as Record<string, unknown>;
+    if (
+      typeof q !== "object" ||
+      typeof q.messageId !== "string" ||
+      !/^[\w-]{1,200}$/.test(q.messageId) ||
+      (q.mode !== "reply" && q.mode !== "forward")
+    ) {
+      return "invalid quote";
+    }
+    quote = { messageId: q.messageId, mode: q.mode };
+  }
   return {
     to: msg.to,
     cc: msg.cc,
     bcc: msg.bcc,
     subject: msg.subject,
     body: msg.body,
+    ...(quote ? { quote } : {}),
     ...(msg.threadId ? { threadId: msg.threadId } : {}),
     ...(msg.inReplyTo ? { inReplyTo: msg.inReplyTo } : {}),
     ...(msg.references ? { references: msg.references } : {}),
@@ -123,12 +137,182 @@ function encodeAddressList(list: string): string {
     .join(", ");
 }
 
-const base64Lines = (s: string) =>
-  Buffer.from(s).toString("base64").replace(/.{76}/g, "$&\r\n");
+const base64Lines = (data: string | Uint8Array) =>
+  Buffer.from(data).toString("base64").replace(/.{76}/g, "$&\r\n");
+
+export interface QuoteAttachment {
+  filename: string;
+  mimeType: string;
+  contentId?: string;
+  data: Uint8Array;
+}
+
+export interface QuoteMaterial {
+  text: string;
+  html: string;
+  attachments: QuoteAttachment[];
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(head|style|script|title)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/\s+/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote|table|pre)\s*>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "- ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+      const code =
+        e[1] === "x" || e[1] === "X"
+          ? parseInt(e.slice(2), 16)
+          : parseInt(e.slice(1), 10);
+      return Number.isNaN(code) || code > 0x10ffff
+        ? m
+        : String.fromCodePoint(code);
+    })
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function htmlBody(html: string): string {
+  const body = /<body\b[^>]*>([\s\S]*?)(<\/body\s*>|$)/i.exec(html);
+  return (body ? body[1]! : html)
+    .replace(/<(head|script|title)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<\/?(html|body|meta|link|base)\b[^>]*>/gi, "");
+}
+
+function quoteDate(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", {
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function buildQuote(
+  original: Pick<
+    MessageView,
+    "from" | "to" | "cc" | "subject" | "date" | "html" | "text"
+  >,
+  mode: Quote["mode"],
+  attachments: QuoteAttachment[] = [],
+): QuoteMaterial {
+  const text = original.text ?? htmlToText(original.html ?? "");
+  const html = original.html
+    ? htmlBody(original.html)
+    : escapeHtml(original.text ?? "").replace(/\r?\n/g, "<br>");
+  const date = quoteDate(original.date);
+
+  if (mode === "reply") {
+    const attribution = `On ${date}, ${original.from} wrote:`;
+    return {
+      text: `${attribution}\n${text.replace(/^/gm, "> ")}`,
+      html:
+        `<br><div class="gmail_quote"><div>${escapeHtml(attribution)}</div>` +
+        `<blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 1px solid #ccc; padding-left: 1ex">${html}</blockquote></div>`,
+      attachments,
+    };
+  }
+  const fields: [string, string][] = [
+    ["From", original.from],
+    ["Date", date],
+    ["Subject", original.subject],
+    ["To", original.to],
+    ...(original.cc ? [["Cc", original.cc] as [string, string]] : []),
+  ];
+  const rule = "---------- Forwarded message ---------";
+  return {
+    text: `${rule}\n${fields.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${text}`,
+    html:
+      `<br><div class="gmail_quote"><div>${rule}<br>` +
+      fields
+        .map(
+          ([k, v]) =>
+            `${k}: ${k === "From" ? `<b>${escapeHtml(v)}</b>` : escapeHtml(v)}`,
+        )
+        .join("<br>") +
+      `</div><br>${html}</div>`,
+    attachments,
+  };
+}
+
+interface Part {
+  headers: string[];
+  body: string;
+}
+
+function multipart(subtype: string, boundary: string, parts: Part[]): Part {
+  return {
+    headers: [`Content-Type: multipart/${subtype}; boundary="${boundary}"`],
+    body:
+      parts
+        .map(
+          (p) => `--${boundary}\r\n${p.headers.join("\r\n")}\r\n\r\n${p.body}`,
+        )
+        .join("\r\n") + `\r\n--${boundary}--`,
+  };
+}
+
+const textPart = (type: string, content: string): Part => ({
+  headers: [
+    `Content-Type: ${type}; charset="UTF-8"`,
+    "Content-Transfer-Encoding: base64",
+  ],
+  body: base64Lines(content),
+});
+
+function filenameParam(param: string, name: string): string {
+  const clean = oneLine(name).replace(/[\\/]/g, "_") || "attachment";
+  return /^[\x20-\x7e]*$/.test(clean)
+    ? `${param}="${clean.replace(/"/g, "'")}"`
+    : `${param}*=UTF-8''${encodeURIComponent(clean)}`;
+}
+
+function attachmentPart(a: QuoteAttachment): Part {
+  const type = /^[\w.+-]+\/[\w.+-]+$/.test(a.mimeType)
+    ? a.mimeType
+    : "application/octet-stream";
+  const cid = a.contentId?.replace(/[<>\r\n]/g, "");
+  return {
+    headers: [
+      `Content-Type: ${type}; ${filenameParam("name", a.filename)}`,
+      `Content-Disposition: ${cid ? "inline" : "attachment"}; ${filenameParam("filename", a.filename)}`,
+      "Content-Transfer-Encoding: base64",
+      ...(cid ? [`Content-ID: <${cid}>`] : []),
+    ],
+    body: base64Lines(a.data),
+  };
+}
 
 export function buildMime(
   msg: OutgoingMessage,
-  boundary = `b_${randomBytes(12).toString("hex")}`,
+  {
+    boundary = `b_${randomBytes(12).toString("hex")}`,
+    quote,
+  }: { boundary?: string; quote?: QuoteMaterial } = {},
 ): string {
   const headers: [string, string][] = [];
   for (const [name, field] of [
@@ -142,26 +326,33 @@ export function buildMime(
   if (msg.inReplyTo) headers.push(["In-Reply-To", oneLine(msg.inReplyTo)]);
   if (msg.references) headers.push(["References", oneLine(msg.references)]);
   headers.push(["MIME-Version", "1.0"]);
-  headers.push([
-    "Content-Type",
-    `multipart/alternative; boundary="${boundary}"`,
-  ]);
 
-  const part = (type: string, content: string) =>
-    [
-      `--${boundary}`,
-      `Content-Type: ${type}; charset="UTF-8"`,
-      "Content-Transfer-Encoding: base64",
-      "",
-      base64Lines(content),
-    ].join("\r\n");
+  const text = quote ? `${msg.body}\n\n${quote.text}` : msg.body;
+  const html = markdownToHtml(msg.body) + (quote?.html ?? "");
+  let body = multipart("alternative", boundary, [
+    textPart("text/plain", text),
+    textPart("text/html", html),
+  ]);
+  const inline = quote?.attachments.filter((a) => a.contentId) ?? [];
+  const regular = quote?.attachments.filter((a) => !a.contentId) ?? [];
+  if (inline.length) {
+    body = multipart("related", `${boundary}_rel`, [
+      body,
+      ...inline.map(attachmentPart),
+    ]);
+  }
+  if (regular.length) {
+    body = multipart("mixed", `${boundary}_mix`, [
+      body,
+      ...regular.map(attachmentPart),
+    ]);
+  }
 
   return [
     ...headers.map(([k, v]) => `${k}: ${v}`),
+    ...body.headers,
     "",
-    part("text/plain", msg.body),
-    part("text/html", markdownToHtml(msg.body)),
-    `--${boundary}--`,
+    body.body,
     "",
   ].join("\r\n");
 }

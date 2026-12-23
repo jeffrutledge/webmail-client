@@ -3,7 +3,14 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { OAuth2Client } from "google-auth-library";
 import { GMAIL_SCOPE, LOGIN_SCOPES, randomToken } from "./auth.js";
-import { buildMime, encodeRaw, parseOutgoing } from "./compose.js";
+import type { Quote } from "./api-types.js";
+import {
+  buildMime,
+  buildQuote,
+  encodeRaw,
+  parseOutgoing,
+  type QuoteMaterial,
+} from "./compose.js";
 import type { Config } from "./config.js";
 import type { ContactSource } from "./contacts.js";
 import type { GmailApi } from "./gmail.js";
@@ -23,6 +30,8 @@ export interface Deps {
 const SESSION_COOKIE = "session";
 const STATE_COOKIE = "oauth_state";
 const SESSION_MAX_AGE = 400 * 24 * 60 * 60;
+const QUOTE_CACHE_MS = 10 * 60 * 1000;
+const QUOTE_CACHE_SIZE = 8;
 
 function normalizeAddress(raw: string): string | undefined {
   const address = raw.trim().toLowerCase();
@@ -166,6 +175,45 @@ export function createApp({
 
   api.get("/contacts", async (c) => c.json(await contacts.list()));
 
+  let profile: ReturnType<GmailApi["profile"]> | undefined;
+  api.get("/profile", async (c) => {
+    profile ??= gmail.profile();
+    profile.catch(() => (profile = undefined));
+    return c.json(await profile);
+  });
+
+  const quotes = new Map<
+    string,
+    { at: number; value: Promise<QuoteMaterial> }
+  >();
+  const resolveQuote = (quote: Quote): Promise<QuoteMaterial> => {
+    const key = `${quote.mode}:${quote.messageId}`;
+    const hit = quotes.get(key);
+    if (hit && Date.now() - hit.at < QUOTE_CACHE_MS) return hit.value;
+    const value = (async () => {
+      const original = await gmail.getMessage(quote.messageId);
+      const wanted = original.attachments.filter(
+        (a) => quote.mode === "forward" || a.contentId,
+      );
+      const attachments = await Promise.all(
+        wanted.map(async (a) => ({
+          filename: a.filename,
+          mimeType: a.mimeType,
+          ...(a.contentId ? { contentId: a.contentId } : {}),
+          data: await gmail.attachment(original.id, a.attachmentId),
+        })),
+      );
+      return buildQuote(original, quote.mode, attachments);
+    })();
+    quotes.delete(key);
+    quotes.set(key, { at: Date.now(), value });
+    value.catch(() => quotes.delete(key));
+    while (quotes.size > QUOTE_CACHE_SIZE) {
+      quotes.delete(quotes.keys().next().value!);
+    }
+    return value;
+  };
+
   const outgoing = async (c: Context, strict = false) => {
     const body: unknown = await c.req.json().catch(() => undefined);
     const msg = parseOutgoing(body, { strict });
@@ -173,7 +221,11 @@ export function createApp({
     const draftId = (body as { draftId?: unknown }).draftId;
     return {
       msg,
-      raw: encodeRaw(buildMime(msg)),
+      raw: encodeRaw(
+        buildMime(msg, {
+          ...(msg.quote ? { quote: await resolveQuote(msg.quote) } : {}),
+        }),
+      ),
       draftId: typeof draftId === "string" && draftId ? draftId : undefined,
     } as const;
   };

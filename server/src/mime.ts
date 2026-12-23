@@ -71,6 +71,7 @@ export function toMessageView(m: GmailMessage): MessageView {
     threadId: m.threadId,
     labelIds: m.labelIds ?? [],
     from: header(p, "From"),
+    replyTo: header(p, "Reply-To"),
     to: header(p, "To"),
     cc: header(p, "Cc"),
     subject: header(p, "Subject"),

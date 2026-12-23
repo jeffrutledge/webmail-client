@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import {
   buildMime,
+  buildQuote,
   encodeHeaderText,
+  htmlBody,
+  htmlToText,
   markdownToHtml,
   parseOutgoing,
 } from "./compose.js";
@@ -29,7 +32,7 @@ test("validates outgoing messages", () => {
 });
 
 test("keeps half-typed addresses in drafts", () => {
-  const mime = buildMime({ ...base, to: "a@b.co, Zoë" }, "B");
+  const mime = buildMime({ ...base, to: "a@b.co, Zoë" }, { boundary: "B" });
   expect(mime).toContain(
     `To: a@b.co, =?UTF-8?B?${Buffer.from("Zoë").toString("base64")}?=`,
   );
@@ -72,7 +75,7 @@ test("builds a multipart/alternative message", () => {
       inReplyTo: "<m1@example.com>",
       references: "<m0@example.com> <m1@example.com>",
     },
-    "BOUNDARY",
+    { boundary: "BOUNDARY" },
   );
   const [head] = mime.split("\r\n\r\n");
   expect(head).toContain(
@@ -93,4 +96,102 @@ test("builds a multipart/alternative message", () => {
     /<h1 style="[^"]*">Title<\/h1>/,
   );
   expect(mime.endsWith("--BOUNDARY--\r\n")).toBe(true);
+});
+
+const original = {
+  from: "Ada <ada@example.com>",
+  to: "me@example.com",
+  cc: "bob@example.com",
+  subject: "Plans",
+  date: "2026-12-01T12:00:00.000Z",
+};
+
+test("converts html to plain text", () => {
+  expect(
+    htmlToText(
+      "<html><head><style>p{}</style></head><body><p>One &amp; <b>two</b></p><ul><li>a</li><li>b</li></ul>x<br>y&#x1F600;</body></html>",
+    ),
+  ).toBe("One & two\n- a\n- b\nx\ny\u{1F600}");
+  expect(htmlToText("<p>\n    indented\n    source</p>\n  <p>next</p>")).toBe(
+    "indented source\nnext",
+  );
+  expect(
+    htmlBody(
+      "<html><head><title>t</title></head><body class=x><p>hi</p><script>bad()</script></body></html>",
+    ),
+  ).toBe("<p>hi</p>");
+});
+
+test("quotes a reply like Gmail", () => {
+  const q = buildQuote({ ...original, text: "line 1\nline 2" }, "reply");
+  expect(q.text).toMatch(
+    /^On .*2026.*, Ada <ada@example.com> wrote:\n> line 1\n> line 2$/,
+  );
+  expect(q.html).toContain("Ada &lt;ada@example.com&gt; wrote:");
+  expect(q.html).toMatch(
+    /<blockquote class="gmail_quote"[^>]*>line 1<br>line 2<\/blockquote>/,
+  );
+});
+
+test("inlines a forward with its headers", () => {
+  const q = buildQuote(
+    { ...original, html: "<body><p>Hello</p></body>" },
+    "forward",
+  );
+  expect(q.text).toMatch(
+    /^---------- Forwarded message ---------\nFrom: Ada <ada@example.com>\nDate: .*\nSubject: Plans\nTo: me@example.com\nCc: bob@example.com\n\nHello$/,
+  );
+  expect(q.html).toContain("From: <b>Ada &lt;ada@example.com&gt;</b>");
+  expect(q.html).toContain("<p>Hello</p>");
+});
+
+test("nests related and mixed parts for quoted attachments", () => {
+  const quote = buildQuote({ ...original, text: "hi" }, "forward", [
+    {
+      filename: "logo.png",
+      mimeType: "image/png",
+      contentId: "logo@x",
+      data: Uint8Array.from([1, 2, 3]),
+    },
+    {
+      filename: "Grüße\r\n.pdf",
+      mimeType: "application/pdf",
+      data: Uint8Array.from([4]),
+    },
+    {
+      filename: "evil",
+      mimeType: "text/html\r\nX: y",
+      data: Uint8Array.from([5]),
+    },
+  ]);
+  const mime = buildMime(
+    { ...base, to: "a@b.co", body: "note" },
+    { boundary: "B", quote },
+  );
+  const [head] = mime.split("\r\n\r\n");
+  expect(head).toContain('Content-Type: multipart/mixed; boundary="B_mix"');
+  expect(mime).toContain('Content-Type: multipart/related; boundary="B_rel"');
+  expect(mime).toContain('Content-Type: multipart/alternative; boundary="B"');
+  expect(mime).toContain("Content-ID: <logo@x>");
+  expect(mime).toContain('Content-Disposition: inline; filename="logo.png"');
+  expect(mime).toContain(
+    `Content-Disposition: attachment; filename*=UTF-8''${encodeURIComponent("Grüße .pdf")}`,
+  );
+  expect(mime).toContain('Content-Type: application/octet-stream; name="evil"');
+  expect(mime).not.toMatch(/^X: y/m);
+  expect(decodePart(mime, "text/plain")).toMatch(
+    /^note\n\n---------- Forwarded message/,
+  );
+  const order = [
+    "--B_mix",
+    "--B_rel",
+    "--B\r\n",
+    "--B--",
+    "Content-ID",
+    "--B_rel--",
+    "application/pdf",
+    "--B_mix--",
+  ];
+  const positions = order.map((m) => mime.indexOf(m));
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
 });
