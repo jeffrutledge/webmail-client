@@ -30,8 +30,17 @@ beforeEach(async () => {
       listThreads: vi.fn(async () => ({ threads: [] })),
       getThread: vi.fn(async (id: string) => ({ id, messages: [] })),
       attachment: vi.fn(async () => new Uint8Array()),
+      messageHeaders: vi.fn(async () => []),
+      createDraft: vi.fn(async () => ({ id: "d1" })),
+      updateDraft: vi.fn(async () => {}),
+      deleteDraft: vi.fn(async () => {}),
+      sendDraft: vi.fn(async () => {}),
+      sendMessage: vi.fn(async () => {}),
     },
     trusted: stateTrustedSenders(store),
+    contacts: {
+      list: vi.fn(async () => [{ name: "Ada", email: "ada@example.com" }]),
+    },
   };
   app = createApp(deps);
 });
@@ -211,4 +220,125 @@ test("logging in again keeps trusted senders", async () => {
   expect((await deps.store.read()).trustedImageSenders).toEqual([
     "ada@example.com",
   ]);
+});
+
+test("login asks for gmail and contacts scopes", async () => {
+  await req("/auth/login");
+  const scope = vi.mocked(deps.oauth.generateAuthUrl).mock.calls[0]![0]!.scope;
+  expect(scope).toContain(GMAIL_SCOPE);
+  expect(scope).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("contacts.readonly"),
+      expect.stringContaining("contacts.other.readonly"),
+    ]),
+  );
+});
+
+test("drafts and send build a MIME message for Gmail", async () => {
+  const { session } = await login();
+  const headers = {
+    cookie: `session=${session}`,
+    origin: `http://${HOST}`,
+    "content-type": "application/json",
+  };
+  const message = {
+    to: "Ada <ada@example.com>",
+    cc: "",
+    bcc: "",
+    subject: "Hi",
+    body: "**bold**",
+  };
+  const decode = (raw: string) => Buffer.from(raw, "base64url").toString();
+
+  const created = await req("/api/drafts", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(message),
+  });
+  expect(await created.json()).toEqual({ id: "d1" });
+  const raw = vi.mocked(deps.gmail.createDraft).mock.calls[0]![0];
+  expect(decode(raw)).toContain("To: Ada <ada@example.com>");
+
+  const sent = await req("/api/send", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ ...message, draftId: "d1" }),
+  });
+  expect(sent.status).toBe(204);
+  expect(deps.gmail.updateDraft).toHaveBeenCalledWith(
+    "d1",
+    expect.any(String),
+    undefined,
+  );
+  expect(deps.gmail.sendDraft).toHaveBeenCalledWith("d1");
+
+  const direct = await req("/api/send", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ ...message, threadId: "t1" }),
+  });
+  expect(direct.status).toBe(204);
+  expect(deps.gmail.sendMessage).toHaveBeenCalledWith(expect.any(String), "t1");
+});
+
+test("send rejects invalid recipients and cross-origin requests", async () => {
+  const { session } = await login();
+  const post = (body: unknown, origin = `http://${HOST}`) =>
+    req("/api/send", {
+      method: "POST",
+      headers: {
+        cookie: `session=${session}`,
+        origin,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const base = { to: "", cc: "", bcc: "", subject: "", body: "" };
+
+  const bad = await post({ ...base, to: "ada@example.com, nope" });
+  expect(bad.status).toBe(400);
+  expect(await bad.json()).toEqual({ error: "Invalid address: nope" });
+  expect((await post(base)).status).toBe(400);
+  expect(
+    (await post({ ...base, to: "ada@example.com" }, "https://evil.example"))
+      .status,
+  ).toBe(403);
+  expect(deps.gmail.sendMessage).not.toHaveBeenCalled();
+});
+
+test("passes Gmail's message through for rejected requests", async () => {
+  const { session } = await login();
+  vi.mocked(deps.gmail.sendMessage).mockRejectedValueOnce(
+    Object.assign(new Error("Bad Request"), {
+      response: {
+        status: 400,
+        data: { error: { message: "Invalid To header" } },
+      },
+    }),
+  );
+  const res = await req("/api/send", {
+    method: "POST",
+    headers: {
+      cookie: `session=${session}`,
+      origin: `http://${HOST}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      to: "ada@example.com",
+      cc: "",
+      bcc: "",
+      subject: "",
+      body: "",
+    }),
+  });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error: "Gmail: Invalid To header" });
+});
+
+test("serves contacts", async () => {
+  const { session } = await login();
+  const res = await req("/api/contacts", {
+    headers: { cookie: `session=${session}` },
+  });
+  expect(await res.json()).toEqual([{ name: "Ada", email: "ada@example.com" }]);
 });

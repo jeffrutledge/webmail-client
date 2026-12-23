@@ -4,6 +4,11 @@ import type { Config } from "./config.js";
 import type { Store } from "./store.js";
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+export const CONTACTS_SCOPE =
+  "https://www.googleapis.com/auth/contacts.readonly";
+export const OTHER_CONTACTS_SCOPE =
+  "https://www.googleapis.com/auth/contacts.other.readonly";
+export const LOGIN_SCOPES = [GMAIL_SCOPE, CONTACTS_SCOPE, OTHER_CONTACTS_SCOPE];
 
 export const randomToken = () => randomBytes(32).toString("base64url");
 

@@ -12,7 +12,8 @@
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "google-auth-library": "^11.4.1",
-    "hono": "^5.0.5"
+    "hono": "^5.0.5",
+    "marked": "^18.4.4"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

@@ -4,7 +4,8 @@ import { relative } from "node:path";
 import { createApp } from "./app.js";
 import { createOAuthClient } from "./auth.js";
 import { loadConfig } from "./config.js";
-import { DemoGmail, demoOAuth } from "./demo.js";
+import { createContacts, GooglePeople } from "./contacts.js";
+import { DemoGmail, demoOAuth, demoPeople } from "./demo.js";
 import { Gmail } from "./gmail.js";
 import { Store } from "./store.js";
 import { fileTrustedSenders, stateTrustedSenders } from "./trustedSenders.js";
@@ -15,21 +16,30 @@ const trusted = config.trustedSendersFile
   ? fileTrustedSenders(config.trustedSendersFile)
   : stateTrustedSenders(store);
 const app = config.demo
-  ? createApp({
-      config,
-      store,
-      trusted,
-      oauth: demoOAuth(config.appOrigin),
-      gmail: new DemoGmail(),
-    })
+  ? (() => {
+      const gmail = new DemoGmail();
+      return createApp({
+        config,
+        store,
+        trusted,
+        oauth: demoOAuth(config.appOrigin),
+        gmail,
+        contacts: createContacts({ gmail, people: demoPeople }),
+      });
+    })()
   : await (async () => {
       const oauth = await createOAuthClient(config, store);
+      const gmail = new Gmail(oauth);
       return createApp({
         config,
         store,
         trusted,
         oauth,
-        gmail: new Gmail(oauth),
+        gmail,
+        contacts: createContacts({
+          gmail,
+          people: new GooglePeople(oauth, store),
+        }),
       });
     })();
 

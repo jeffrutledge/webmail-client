@@ -7,6 +7,7 @@ import type {
   ThreadPage,
 } from "./api-types.js";
 import { GMAIL_SCOPE } from "./auth.js";
+import type { PeopleApi } from "./contacts.js";
 import type { GmailApi, ListThreadsOptions } from "./gmail.js";
 
 const PEOPLE = [
@@ -125,18 +126,75 @@ function buildThread(i: number): ThreadDetail {
 
 const THREADS = Array.from({ length: THREAD_COUNT }, (_, i) => buildThread(i));
 
+const LABELS: Label[] = [
+  { id: "INBOX", name: "INBOX", type: "system" },
+  { id: "STARRED", name: "STARRED", type: "system" },
+  { id: "IMPORTANT", name: "IMPORTANT", type: "system" },
+  { id: "SENT", name: "SENT", type: "system" },
+  { id: "DRAFT", name: "DRAFT", type: "system" },
+  { id: "SPAM", name: "SPAM", type: "system" },
+  { id: "TRASH", name: "TRASH", type: "system" },
+  { id: "UNREAD", name: "UNREAD", type: "system" },
+  { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL", type: "system" },
+  { id: "CATEGORY_UPDATES", name: "CATEGORY_UPDATES", type: "system" },
+  { id: "Label_1", name: "Receipts", type: "user" },
+  { id: "Label_2", name: "Travel", type: "user" },
+  { id: "Label_3", name: "Work", type: "user" },
+  { id: "Label_4", name: "Work/Hiring", type: "user" },
+  { id: "Label_5", name: "Work/Projects/Apollo", type: "user" },
+  { id: "Label_6", name: "Family", type: "user" },
+];
+
+function inLabel(t: ThreadDetail, i: number, labelId: string): boolean {
+  if (labelId === "INBOX") return true;
+  if (labelId === "SENT") return t.messages.some((m) => m.from === ME);
+  if (labelId === "UNREAD") {
+    return t.messages.some((m) => m.labelIds.includes("UNREAD"));
+  }
+  const k = LABELS.findIndex((l) => l.id === labelId);
+  return k > 0 && i % (k + 2) === 0;
+}
+
+function matches(t: ThreadDetail, q: string): boolean {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = t.messages
+    .map((m) => `${m.subject} ${m.from} ${m.to} ${m.text ?? m.html ?? ""}`)
+    .join(" ")
+    .toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
+export const demoPeople: PeopleApi = {
+  contacts: async () => ({
+    saved: [
+      { name: "Ada Lovelace", email: "ada@example.com" },
+      { name: "Barbara Liskov", email: "barbara@example.com" },
+      { name: "Edsger Dijkstra", email: "edsger@example.com" },
+    ],
+    other: [
+      { name: "Donald Knuth", email: "knuth@example.com" },
+      { name: "", email: "no-reply@example.com" },
+    ],
+  }),
+};
+
 export class DemoGmail implements GmailApi {
+  private drafts = new Map<string, string>();
+
   async labels(): Promise<Label[]> {
-    return [
-      { id: "INBOX", name: "INBOX", type: "system" },
-      { id: "SENT", name: "SENT", type: "system" },
-      { id: "Label_1", name: "Receipts", type: "user" },
-    ];
+    return LABELS;
   }
 
-  async listThreads({ pageToken }: ListThreadsOptions): Promise<ThreadPage> {
+  async listThreads({
+    labelId,
+    q,
+    pageToken,
+  }: ListThreadsOptions): Promise<ThreadPage> {
+    const all = THREADS.filter(
+      (t, i) => (!labelId || inLabel(t, i, labelId)) && (!q || matches(t, q)),
+    );
     const start = Number(pageToken ?? 0);
-    const slice = THREADS.slice(start, start + PAGE_SIZE);
+    const slice = all.slice(start, start + PAGE_SIZE);
     const next = start + PAGE_SIZE;
     return {
       threads: slice.map((t) => {
@@ -152,7 +210,7 @@ export class DemoGmail implements GmailApi {
           labelIds: [...new Set(t.messages.flatMap((m) => m.labelIds))],
         };
       }),
-      ...(next < THREADS.length ? { nextPageToken: String(next) } : {}),
+      ...(next < all.length ? { nextPageToken: String(next) } : {}),
     };
   }
 
@@ -164,6 +222,48 @@ export class DemoGmail implements GmailApi {
 
   async attachment(): Promise<Uint8Array> {
     return INLINE_LOGO;
+  }
+
+  async messageHeaders(q: string, max: number) {
+    const messages = THREADS.flatMap((t) => t.messages);
+    const sent = q.includes("in:sent") && !q.includes("-in:sent");
+    return messages
+      .filter((m) => (m.from === ME) === sent)
+      .slice(0, max)
+      .map((m) => ({ from: m.from, to: m.to, cc: m.cc }));
+  }
+
+  async createDraft(raw: string) {
+    const id = `demo-draft-${this.drafts.size + 1}`;
+    this.drafts.set(id, raw);
+    console.log(`demo: created ${id}`);
+    return { id };
+  }
+
+  async updateDraft(id: string, raw: string) {
+    if (!this.drafts.has(id)) {
+      throw Object.assign(new Error("not found"), { status: 404 });
+    }
+    this.drafts.set(id, raw);
+    console.log(`demo: updated ${id}`);
+  }
+
+  async deleteDraft(id: string) {
+    this.drafts.delete(id);
+    console.log(`demo: deleted ${id}`);
+  }
+
+  async sendDraft(id: string) {
+    const raw = this.drafts.get(id);
+    if (raw === undefined) {
+      throw Object.assign(new Error("not found"), { status: 404 });
+    }
+    this.drafts.delete(id);
+    console.log(`demo: sent ${id}:\n${Buffer.from(raw, "base64url")}`);
+  }
+
+  async sendMessage(raw: string) {
+    console.log(`demo: sent:\n${Buffer.from(raw, "base64url")}`);
   }
 }
 

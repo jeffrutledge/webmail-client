@@ -1,6 +1,6 @@
 import type { OAuth2Client } from "google-auth-library";
 import type { Label, ThreadDetail, ThreadPage } from "./api-types.js";
-import type { GmailLabel, GmailThread } from "./gmail-types.js";
+import type { GmailLabel, GmailMessage, GmailThread } from "./gmail-types.js";
 import { toMessageView, toThreadSummary } from "./mime.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -17,6 +17,17 @@ export interface GmailApi {
   listThreads(opts: ListThreadsOptions): Promise<ThreadPage>;
   getThread(id: string): Promise<ThreadDetail>;
   attachment(messageId: string, attachmentId: string): Promise<Uint8Array>;
+  /** Up to `max` messages matching `q`, as maps of the requested headers. */
+  messageHeaders(
+    q: string,
+    max: number,
+    headers: string[],
+  ): Promise<Record<string, string>[]>;
+  createDraft(raw: string, threadId?: string): Promise<{ id: string }>;
+  updateDraft(id: string, raw: string, threadId?: string): Promise<void>;
+  deleteDraft(id: string): Promise<void>;
+  sendDraft(id: string): Promise<void>;
+  sendMessage(raw: string, threadId?: string): Promise<void>;
 }
 
 async function mapLimit<T, R>(
@@ -49,6 +60,19 @@ export class Gmail implements GmailApi {
     for (const [k, v] of params) if (v !== undefined) search.append(k, v);
     const qs = search.size ? `?${search}` : "";
     const res = await this.auth.request<T>({ url: `${BASE}${path}${qs}` });
+    return res.data;
+  }
+
+  private async call<T>(
+    method: "POST" | "PUT" | "DELETE",
+    path: string,
+    data?: unknown,
+  ): Promise<T> {
+    const res = await this.auth.request<T>({
+      url: `${BASE}${path}`,
+      method,
+      ...(data === undefined ? {} : { data }),
+    });
     return res.data;
   }
 
@@ -96,5 +120,59 @@ export class Gmail implements GmailApi {
       `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
     );
     return Buffer.from(res.data, "base64url");
+  }
+
+  async messageHeaders(q: string, max: number, headers: string[]) {
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const res = await this.get<{
+        messages?: { id: string }[];
+        nextPageToken?: string;
+      }>("/messages", [
+        ["q", q],
+        ["maxResults", String(Math.min(500, max - ids.length))],
+        ["pageToken", pageToken],
+      ]);
+      ids.push(...(res.messages ?? []).map((m) => m.id));
+      pageToken = res.nextPageToken;
+    } while (pageToken && ids.length < max);
+
+    const messages = await mapLimit(ids, 10, (id) =>
+      this.get<GmailMessage>(`/messages/${encodeURIComponent(id)}`, [
+        ["format", "metadata"],
+        ...headers.map((h): [string, string] => ["metadataHeaders", h]),
+      ]),
+    );
+    return messages.map((m) =>
+      Object.fromEntries(
+        (m.payload?.headers ?? []).map((h) => [h.name.toLowerCase(), h.value]),
+      ),
+    );
+  }
+
+  async createDraft(raw: string, threadId?: string) {
+    const res = await this.call<{ id: string }>("POST", "/drafts", {
+      message: { raw, threadId },
+    });
+    return { id: res.id };
+  }
+
+  async updateDraft(id: string, raw: string, threadId?: string) {
+    await this.call("PUT", `/drafts/${encodeURIComponent(id)}`, {
+      message: { raw, threadId },
+    });
+  }
+
+  async deleteDraft(id: string) {
+    await this.call("DELETE", `/drafts/${encodeURIComponent(id)}`);
+  }
+
+  async sendDraft(id: string) {
+    await this.call("POST", "/drafts/send", { id });
+  }
+
+  async sendMessage(raw: string, threadId?: string) {
+    await this.call("POST", "/messages/send", { raw, threadId });
   }
 }

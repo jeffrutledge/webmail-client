@@ -1,8 +1,11 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { OAuth2Client } from "google-auth-library";
-import { GMAIL_SCOPE, randomToken } from "./auth.js";
+import { GMAIL_SCOPE, LOGIN_SCOPES, randomToken } from "./auth.js";
+import { buildMime, encodeRaw, parseOutgoing } from "./compose.js";
 import type { Config } from "./config.js";
+import type { ContactSource } from "./contacts.js";
 import type { GmailApi } from "./gmail.js";
 import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
@@ -14,6 +17,7 @@ export interface Deps {
   oauth: Pick<OAuth2Client, "generateAuthUrl" | "getToken" | "setCredentials">;
   gmail: GmailApi;
   trusted: TrustedSenders;
+  contacts: ContactSource;
 }
 
 const SESSION_COOKIE = "session";
@@ -32,7 +36,20 @@ function statusOf(err: unknown): number | undefined {
   return e?.response?.status ?? e?.status;
 }
 
-export function createApp({ config, store, oauth, gmail, trusted }: Deps) {
+function gmailMessage(err: unknown): string | undefined {
+  const e = err as { response?: { data?: { error?: { message?: unknown } } } };
+  const message = e?.response?.data?.error?.message;
+  return typeof message === "string" ? message : undefined;
+}
+
+export function createApp({
+  config,
+  store,
+  oauth,
+  gmail,
+  trusted,
+  contacts,
+}: Deps) {
   const app = new Hono();
   const appOrigin = new URL(config.appOrigin);
   const allowedHosts = new Set([
@@ -78,7 +95,7 @@ export function createApp({ config, store, oauth, gmail, trusted }: Deps) {
       oauth.generateAuthUrl({
         access_type: "offline",
         prompt: "consent",
-        scope: [GMAIL_SCOPE],
+        scope: LOGIN_SCOPES,
         state,
       }),
     );
@@ -147,6 +164,52 @@ export function createApp({ config, store, oauth, gmail, trusted }: Deps) {
   api.put("/trusted-senders/:address", updateTrusted(true));
   api.delete("/trusted-senders/:address", updateTrusted(false));
 
+  api.get("/contacts", async (c) => c.json(await contacts.list()));
+
+  const outgoing = async (c: Context) => {
+    const body: unknown = await c.req.json().catch(() => undefined);
+    const msg = parseOutgoing(body);
+    if (typeof msg === "string") return { error: msg } as const;
+    const draftId = (body as { draftId?: unknown }).draftId;
+    return {
+      msg,
+      raw: encodeRaw(buildMime(msg)),
+      draftId: typeof draftId === "string" && draftId ? draftId : undefined,
+    } as const;
+  };
+  const composeRoutes = new Hono();
+  composeRoutes.use(bodyLimit({ maxSize: 4 * 1024 * 1024 }));
+  composeRoutes.post("/drafts", async (c) => {
+    const o = await outgoing(c);
+    if ("error" in o) return c.json({ error: o.error }, 400);
+    return c.json(await gmail.createDraft(o.raw, o.msg.threadId));
+  });
+  composeRoutes.put("/drafts/:id", async (c) => {
+    const o = await outgoing(c);
+    if ("error" in o) return c.json({ error: o.error }, 400);
+    await gmail.updateDraft(c.req.param("id"), o.raw, o.msg.threadId);
+    return c.body(null, 204);
+  });
+  composeRoutes.delete("/drafts/:id", async (c) => {
+    await gmail.deleteDraft(c.req.param("id"));
+    return c.body(null, 204);
+  });
+  composeRoutes.post("/send", async (c) => {
+    const o = await outgoing(c);
+    if ("error" in o) return c.json({ error: o.error }, 400);
+    if (!o.msg.to.trim() && !o.msg.cc.trim() && !o.msg.bcc.trim()) {
+      return c.json({ error: "Add at least one recipient" }, 400);
+    }
+    if (o.draftId) {
+      await gmail.updateDraft(o.draftId, o.raw, o.msg.threadId);
+      await gmail.sendDraft(o.draftId);
+    } else {
+      await gmail.sendMessage(o.raw, o.msg.threadId);
+    }
+    return c.body(null, 204);
+  });
+  api.route("/", composeRoutes);
+
   api.get("/threads", async (c) => {
     const { labelId, q, pageToken } = c.req.query();
     return c.json(await gmail.listThreads({ labelId, q, pageToken }));
@@ -175,6 +238,12 @@ export function createApp({ config, store, oauth, gmail, trusted }: Deps) {
     }
     console.error(err);
     if (status === 404) return c.json({ error: "not found" }, 404);
+    if (status === 400) {
+      return c.json(
+        { error: `Gmail: ${gmailMessage(err) ?? "bad request"}` },
+        400,
+      );
+    }
     if (status === 429) return c.json({ error: "rate limited" }, 429);
     return c.json({ error: "gmail request failed" }, 502);
   });

@@ -5,7 +5,7 @@
 The app talks to Gmail through your own OAuth client. One-time setup:
 
 1. Create a project at <https://console.cloud.google.com/>.
-2. **APIs & Services → Library**: enable the **Gmail API**.
+2. **APIs & Services → Library**: enable the **Gmail API** and the **People API**. The People API is optional: it provides address completions from your Google Contacts. Without it, completions come only from your recent mail.
 3. **Google Auth Platform → Branding**: set the app name, user support email and developer contact email, plus an **app home page**, a **privacy policy link** and an **authorized domain**.
    - The console refuses to publish until all of these are filled in ("you must complete your configuration on the Branding page"), even with no scopes listed under Data access.
    - Nobody reviews them for an unverified personal app, but they must be real public pages on a domain you control, such as your own domain or `<user>.github.io`. Add that domain under authorized domains.
@@ -14,9 +14,10 @@ The app talks to Gmail through your own OAuth client. One-time setup:
    - Do not leave it in Testing: for External apps in Testing, refresh tokens expire after 7 days and you would have to log in weekly.
    - You do not need Google's verification for personal use. You will see a "Google hasn't verified this app" screen when you log in; click **Advanced → Go to (app name)**.
    - **Internal** is not an option for a personal gmail.com account: it requires the Cloud project to belong to a Google Workspace organization and only admits that organization's users. If your mailbox is a Workspace account, pick Internal instead; it needs no publishing, has no 7-day token expiry and shows no unverified-app screen.
-5. **Google Auth Platform → Data access**: leave it empty. Do **not** add `gmail.modify`.
+5. **Google Auth Platform → Data access**: leave it empty. Do **not** add `gmail.modify` or the contacts scopes.
    - It is a restricted scope. Listing it here ties publishing to Google's verification process, which you don't need.
-   - The app still gets Gmail access: the backend requests the scope in the login URL, and unverified apps may request scopes they don't list. You will still see the unverified-app screen, and the consent screen will still list Gmail access.
+   - The app still gets access: at login the backend requests `gmail.modify`, plus read-only `contacts.readonly` and `contacts.other.readonly` for address completions. The Gmail scope is required; the contacts scopes can be unticked on the consent screen. If you signed in before the contacts scopes were added, visit `/auth/login` again to grant them.
+   - The scopes are requested in the login URL, and unverified apps may request scopes they don't list. You will still see the unverified-app screen, and the consent screen will still list Gmail access.
    - If you already added it, remove it and then publish.
 6. **Google Auth Platform → Clients → Create client**: type **Web application**, with these authorized redirect URIs:
    - `http://localhost:5173/auth/callback` (dev, through the Vite proxy)

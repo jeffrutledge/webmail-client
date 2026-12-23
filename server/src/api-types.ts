@@ -51,3 +51,20 @@ export interface ThreadDetail {
   id: string;
   messages: MessageView[];
 }
+
+export interface OutgoingMessage {
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  /** Markdown; sent as text/plain alongside the rendered HTML. */
+  body: string;
+  threadId?: string;
+  inReplyTo?: string;
+  references?: string;
+}
+
+export interface Contact {
+  name: string;
+  email: string;
+}
