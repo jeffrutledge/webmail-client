@@ -66,7 +66,6 @@ beforeEach(async () => {
       updateDraft: vi.fn(async () => {}),
       deleteDraft: vi.fn(async () => {}),
       sendDraft: vi.fn(async () => {}),
-      sendMessage: vi.fn(async () => {}),
       threadLabelIds: vi.fn(async () => ["INBOX", "Label_1"]),
       modifyThreadLabels: vi.fn(async () => {}),
       createLabel: vi.fn(async (name: string) => ({
@@ -79,6 +78,7 @@ beforeEach(async () => {
     contacts: {
       list: vi.fn(async () => [{ name: "Ada", email: "ada@example.com" }]),
     },
+    sendDelayMs: 60_000,
   };
   app = createApp(deps);
 });
@@ -340,21 +340,85 @@ test("drafts and send build a MIME message for Gmail", async () => {
     headers,
     body: JSON.stringify({ ...message, draftId: "d1" }),
   });
-  expect(sent.status).toBe(204);
+  expect(sent.status).toBe(202);
+  expect(await sent.json()).toMatchObject({
+    subject: "Hi",
+    to: "Ada <ada@example.com>",
+    sending: false,
+  });
   expect(deps.gmail.updateDraft).toHaveBeenCalledWith(
     "d1",
     expect.any(String),
     undefined,
   );
-  expect(deps.gmail.sendDraft).toHaveBeenCalledWith("d1");
+  expect(deps.gmail.sendDraft).not.toHaveBeenCalled();
 
   const direct = await req("/api/send", {
     method: "POST",
     headers,
     body: JSON.stringify({ ...message, threadId: "t1" }),
   });
-  expect(direct.status).toBe(204);
-  expect(deps.gmail.sendMessage).toHaveBeenCalledWith(expect.any(String), "t1");
+  expect(direct.status).toBe(202);
+  expect(deps.gmail.createDraft).toHaveBeenLastCalledWith(
+    expect.any(String),
+    "t1",
+  );
+});
+
+test("queued sends can be listed, stopped and sent at once", async () => {
+  const { session } = await login();
+  const headers = {
+    cookie: `session=${session}`,
+    origin: `http://${HOST}`,
+    "content-type": "application/json",
+  };
+  const message = {
+    to: "ada@example.com",
+    cc: "",
+    bcc: "",
+    subject: "Hi",
+    body: "Hello",
+  };
+  const send = async () =>
+    (
+      (await (
+        await req("/api/send", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(message),
+        })
+      ).json()) as { id: string }
+    ).id;
+  const first = await send();
+  const second = await send();
+  const listed = (await (await req("/api/outbox", { headers })).json()) as {
+    id: string;
+  }[];
+  expect(listed.map((e) => e.id)).toEqual([first, second]);
+
+  const stopped = await req(`/api/outbox/${first}`, {
+    method: "DELETE",
+    headers,
+  });
+  expect(await stopped.json()).toEqual({
+    draftId: "d1",
+    message: expect.objectContaining({ body: "Hello" }),
+  });
+  expect(
+    (await req(`/api/outbox/${first}`, { method: "DELETE", headers })).status,
+  ).toBe(404);
+
+  const now = await req(`/api/outbox/${second}/send`, {
+    method: "POST",
+    headers,
+  });
+  expect(now.status).toBe(204);
+  expect(deps.gmail.sendDraft).toHaveBeenCalledTimes(1);
+  expect(await (await req("/api/outbox", { headers })).json()).toEqual([]);
+  expect(
+    (await req(`/api/outbox/${second}/send`, { method: "POST", headers }))
+      .status,
+  ).toBe(404);
 });
 
 test("send rejects invalid recipients and cross-origin requests", async () => {
@@ -379,12 +443,12 @@ test("send rejects invalid recipients and cross-origin requests", async () => {
     (await post({ ...base, to: "ada@example.com" }, "https://evil.example"))
       .status,
   ).toBe(403);
-  expect(deps.gmail.sendMessage).not.toHaveBeenCalled();
+  expect(deps.gmail.createDraft).not.toHaveBeenCalled();
 });
 
 test("passes Gmail's message through for rejected requests", async () => {
   const { session } = await login();
-  vi.mocked(deps.gmail.sendMessage).mockRejectedValueOnce(
+  vi.mocked(deps.gmail.createDraft).mockRejectedValueOnce(
     Object.assign(new Error("Bad Request"), {
       response: {
         status: 400,
@@ -443,11 +507,11 @@ test("replies and forwards quote the original from Gmail", async () => {
     });
   const sentMime = (n: number) =>
     Buffer.from(
-      vi.mocked(deps.gmail.sendMessage).mock.calls[n]![0],
+      vi.mocked(deps.gmail.createDraft).mock.calls[n]![0],
       "base64url",
     ).toString();
 
-  expect((await post({ messageId: "m1", mode: "reply" })).status).toBe(204);
+  expect((await post({ messageId: "m1", mode: "reply" })).status).toBe(202);
   const reply = sentMime(0);
   expect(reply).toContain("multipart/related");
   expect(reply).not.toContain("multipart/mixed");
@@ -455,12 +519,12 @@ test("replies and forwards quote the original from Gmail", async () => {
   expect(deps.gmail.attachment).toHaveBeenCalledWith("m1", "inl");
   expect(deps.gmail.attachment).not.toHaveBeenCalledWith("m1", "pdf");
 
-  expect((await post({ messageId: "m1", mode: "forward" })).status).toBe(204);
+  expect((await post({ messageId: "m1", mode: "forward" })).status).toBe(202);
   const forward = sentMime(1);
   expect(forward).toContain("multipart/mixed");
   expect(forward).toContain('filename="report.pdf"');
 
-  expect((await post({ messageId: "m1", mode: "reply" })).status).toBe(204);
+  expect((await post({ messageId: "m1", mode: "reply" })).status).toBe(202);
   expect(deps.gmail.getMessage).toHaveBeenCalledTimes(2);
 
   expect((await post({ messageId: "../x", mode: "reply" })).status).toBe(400);

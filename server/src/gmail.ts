@@ -26,6 +26,13 @@ const SUMMARY_CACHE_SIZE = 5000;
 const RATE_LIMIT_REASON =
   /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RATE_LIMIT_EXCEEDED|Quota exceeded/;
 
+/** The error message Gmail sent with a failed request, if any. */
+export function gmailMessage(err: unknown): string | undefined {
+  const e = err as { response?: { data?: { error?: { message?: unknown } } } };
+  const message = e?.response?.data?.error?.message;
+  return typeof message === "string" ? message : undefined;
+}
+
 export function isRateLimited(err: unknown): boolean {
   const e = err as {
     status?: number;
@@ -63,7 +70,6 @@ export interface GmailApi {
   updateDraft(id: string, raw: string, threadId?: string): Promise<void>;
   deleteDraft(id: string): Promise<void>;
   sendDraft(id: string): Promise<void>;
-  sendMessage(raw: string, threadId?: string): Promise<void>;
   threadLabelIds(id: string): Promise<string[]>;
   modifyThreadLabels(
     id: string,
@@ -338,13 +344,5 @@ export class Gmail implements GmailApi {
 
   async sendDraft(id: string) {
     await this.call("POST", "/drafts/send", { id });
-  }
-
-  async sendMessage(raw: string, threadId?: string) {
-    if (raw.length > UPLOAD_THRESHOLD) {
-      await this.upload("POST", "/messages/send", raw, { threadId });
-    } else {
-      await this.call("POST", "/messages/send", { raw, threadId });
-    }
   }
 }

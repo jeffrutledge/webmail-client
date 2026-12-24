@@ -72,6 +72,24 @@ export interface Quote {
   mode: "reply" | "forward";
 }
 
+/** A message waiting out the send delay, or one that failed to send. */
+export interface OutboxEntry {
+  id: string;
+  subject: string;
+  /** All recipients: to, cc and bcc. */
+  to: string;
+  /** Epoch milliseconds. */
+  sendAt: number;
+  sending: boolean;
+  error?: string;
+}
+
+/** A send taken off the queue, to edit again. */
+export interface CancelledSend {
+  draftId: string;
+  message: OutgoingMessage;
+}
+
 export interface Profile {
   email: string;
 }

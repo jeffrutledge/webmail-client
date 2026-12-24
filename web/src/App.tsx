@@ -35,6 +35,7 @@ import type {
   Contact,
   Label,
   MessageView,
+  OutboxEntry,
   ThreadDetail,
   ThreadSummary,
 } from "./types.ts";
@@ -60,13 +61,15 @@ interface LabelEdit {
 }
 
 /** A label change that `u` can reverse. */
-interface UndoEntry {
+interface LabelUndo {
+  kind: "labels";
   /** What was done, e.g. "archive". */
   what: string;
   view: View;
   /** Each thread as it was, where it was listed, and its labels after. */
   changes: { thread: ThreadSummary; index: number; after: string[] }[];
 }
+type UndoEntry = LabelUndo | { kind: "send"; id: string };
 
 const UNDO_DEPTH = 50;
 
@@ -104,7 +107,8 @@ const HELP: [string, string][] = [
   ["r / a / f", "Reply / reply all / forward"],
   ["x", "Select / unselect conversation (Esc clears)"],
   ["e", "Archive (the selection, if any)"],
-  ["u / z", "Undo archive, label and read / unread changes"],
+  ["u / z", "Undo: archive, labels, read / unread, or stop a send"],
+  ["\\u", "Stop the latest send and edit it (or click its banner)"],
   ["I / U", "Mark read / unread (opening a thread marks it read)"],
   ["L", "Edit labels (of the selection: the labels they share)"],
   ["/", "Search (Gmail search syntax)"],
@@ -164,6 +168,8 @@ export function App() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [shownImages, setShownImages] = useState<Set<string>>(new Set());
   const [trustedSenders, setTrustedSenders] = useState<Set<string>>(new Set());
+  const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
+  const [now, setNow] = useState(Date.now);
   const frame = useRef<MessageFrameHandle>(null);
 
   const fail = useCallback((err: unknown) => {
@@ -342,6 +348,8 @@ export function App() {
     themedMessages: true,
     checked: new Set<string>(),
     help: false,
+    outbox: [] as OutboxEntry[],
+    composing: false,
     modal: false,
   });
   live.current = {
@@ -359,6 +367,8 @@ export function App() {
     themedMessages,
     checked,
     help,
+    outbox,
+    composing: compose !== undefined,
     modal:
       labelPicker ||
       search !== undefined ||
@@ -437,6 +447,90 @@ export function App() {
     });
   }, []);
 
+  const stopping = useRef(new Set<string>());
+  const refreshing = useRef(false);
+  const refreshOutbox = useCallback(() => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    api
+      .outbox()
+      .then((list) => {
+        const ids = new Set(list.map((e) => e.id));
+        const sent = live.current.outbox.filter(
+          (e) => !ids.has(e.id) && !e.error && !stopping.current.has(e.id),
+        ).length;
+        if (sent > 0) {
+          setNotice(sent === 1 ? "Message sent" : `${sent} messages sent`);
+        }
+        setOutbox(list.filter((e) => !stopping.current.has(e.id)));
+      })
+      .catch(fail)
+      .finally(() => (refreshing.current = false));
+  }, [fail]);
+
+  useEffect(() => {
+    if (auth === "in") refreshOutbox();
+  }, [auth, refreshOutbox]);
+
+  const waiting = outbox.some((e) => !e.error);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (live.current.outbox.some((e) => !e.error && e.sendAt <= t)) {
+        refreshOutbox();
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [waiting, refreshOutbox]);
+
+  /** Contexts ("Quoting Ada") of messages queued from this page, for reopening them. */
+  const sendContexts = useRef(new Map<string, string>());
+
+  /** Takes a queued (or failed) send off the queue and reopens it in compose. */
+  const stopSend = useCallback(
+    (id: string) => {
+      if (live.current.composing) {
+        setNotice("Close the open message first");
+        return;
+      }
+      if (stopping.current.has(id)) return;
+      stopping.current.add(id);
+      api
+        .stopSend(id)
+        .then(({ draftId, message }) => {
+          setOutbox((prev) => prev.filter((e) => e.id !== id));
+          const context =
+            sendContexts.current.get(id) ??
+            (message.quote?.mode === "forward"
+              ? "Forwarding the original message"
+              : undefined);
+          setCompose({ ...message, draftId, ...(context ? { context } : {}) });
+          setNotice("Sending stopped");
+        })
+        .catch((err: unknown) => {
+          fail(err);
+          refreshOutbox();
+        })
+        .finally(() => {
+          stopping.current.delete(id);
+          sendContexts.current.delete(id);
+        });
+    },
+    [fail, refreshOutbox],
+  );
+
+  const sendNow = useCallback(
+    (id: string) => {
+      setOutbox((prev) =>
+        prev.map((e) => (e.id === id ? { ...e, sending: true } : e)),
+      );
+      api.sendNow(id).catch(fail).finally(refreshOutbox);
+    },
+    [fail, refreshOutbox],
+  );
+
   const relabelDetail = useCallback(
     (threadId: string, delta: { add: string[]; remove: string[] }) =>
       setDetails((prev) => {
@@ -453,21 +547,28 @@ export function App() {
 
   const undoStack = useRef<UndoEntry[]>([]);
   const pushUndo = useCallback((entry: UndoEntry) => {
-    const changes = entry.changes.filter(({ thread, after }) => {
-      const { add, remove } = labelDelta(thread.labelIds, after);
-      return add.length + remove.length > 0;
-    });
-    if (changes.length === 0) return;
-    undoStack.current = [
-      ...undoStack.current.slice(1 - UNDO_DEPTH),
-      { ...entry, changes },
-    ];
+    if (entry.kind === "labels") {
+      const changes = entry.changes.filter(({ thread, after }) => {
+        const { add, remove } = labelDelta(thread.labelIds, after);
+        return add.length + remove.length > 0;
+      });
+      if (changes.length === 0) return;
+      entry = { ...entry, changes };
+    }
+    undoStack.current = [...undoStack.current.slice(1 - UNDO_DEPTH), entry];
   }, []);
 
   const undo = useCallback(() => {
-    const top = undoStack.current.pop();
+    let top = undoStack.current.pop();
+    const queued = (e: UndoEntry) =>
+      e.kind === "labels" || live.current.outbox.some((q) => q.id === e.id);
+    while (top && !queued(top)) top = undoStack.current.pop();
     if (!top) {
       setNotice("Nothing to undo");
+      return;
+    }
+    if (top.kind === "send") {
+      stopSend(top.id);
       return;
     }
     const view = viewRef.current;
@@ -495,7 +596,7 @@ export function App() {
       setThreadIdx(clamp(first.index, 0, count - 1));
     }
     setNotice(`Undid ${top.what}`);
-  }, [fail, relabelDetail]);
+  }, [fail, relabelDetail, stopSend]);
 
   const { sequencer, actions } = useMemo(() => {
     const goToThread = (index: number, at: "first" | "last" = "last") => {
@@ -579,6 +680,7 @@ export function App() {
       if (list.length === 0) return;
       const { view } = live.current;
       pushUndo({
+        kind: "labels",
         what: "archive",
         view,
         changes: list.map(({ thread, index }) => ({
@@ -635,6 +737,7 @@ export function App() {
     const setRead = (unread: boolean) => {
       const list = targets();
       pushUndo({
+        kind: "labels",
         what: unread ? "mark as unread" : "mark as read",
         view: live.current.view,
         changes: list.map(({ thread, index }) => ({
@@ -691,6 +794,11 @@ export function App() {
       U: () => setRead(true),
       u: undo,
       z: undo,
+      "<leader>u": () => {
+        const latest = live.current.outbox.filter((e) => !e.sending).at(-1);
+        if (latest) stopSend(latest.id);
+        else setNotice("No messages waiting to send");
+      },
       L: editLabels,
       "/": () => {
         const { view } = live.current;
@@ -704,7 +812,7 @@ export function App() {
       ga: () => setView({ kind: "all" }),
     });
     return { sequencer, actions };
-  }, [fail, applyLabels, markRead, pushUndo, undo]);
+  }, [fail, applyLabels, markRead, pushUndo, undo, stopSend]);
 
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
@@ -922,6 +1030,47 @@ export function App() {
           )}
         </section>
       </main>
+      {outbox.length > 0 && (
+        <div className="outbox">
+          {outbox.map((e) => {
+            const subject = `“${e.subject || "(no subject)"}”`;
+            const secs = Math.ceil((e.sendAt - now) / 1000);
+            return (
+              <div
+                key={e.id}
+                className={cls("outbox-row", e.error && "failed")}
+                role="button"
+                title="Stop sending and edit"
+                onClick={() => stopSend(e.id)}
+              >
+                <span className="outbox-text">
+                  {e.error
+                    ? `Couldn't send ${subject}: ${e.error}`
+                    : e.sending || secs <= 0
+                      ? `Sending ${subject}…`
+                      : `Sending ${subject} to ${e.to} in ${secs}s`}
+                </span>
+                {!e.sending && (
+                  <span className="hint">
+                    Click or <kbd>{"\\u"}</kbd> to edit
+                  </span>
+                )}
+                {!e.error && !e.sending && secs > 0 && (
+                  <button
+                    type="button"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      sendNow(e.id);
+                    }}
+                  >
+                    Send now
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {error && (
         <footer className="statusline" onClick={() => setError(undefined)}>
           {error}
@@ -950,7 +1099,7 @@ export function App() {
             available={userLabelNames}
             onClose={() => setLabelEdit(undefined)}
             onSave={async (names) => {
-              const changes: UndoEntry["changes"] = [];
+              const changes: LabelUndo["changes"] = [];
               try {
                 const created: Label[] = [];
                 const single = labelEdit.threads.length === 1;
@@ -980,7 +1129,12 @@ export function App() {
                 if (err instanceof AuthError) setAuth("out");
                 throw err;
               } finally {
-                pushUndo({ what: "label change", view, changes });
+                pushUndo({
+                  kind: "labels",
+                  what: "label change",
+                  view,
+                  changes,
+                });
               }
             }}
           />
@@ -992,6 +1146,15 @@ export function App() {
             init={compose}
             contacts={contacts}
             onAuthError={() => setAuth("out")}
+            onQueued={(entry, context) => {
+              if (context) sendContexts.current.set(entry.id, context);
+              setNow(Date.now());
+              setOutbox((prev) => [
+                ...prev.filter((e) => e.id !== entry.id),
+                entry,
+              ]);
+              pushUndo({ kind: "send", id: entry.id });
+            }}
             onClose={(n) => {
               setCompose(undefined);
               setNotice(n);

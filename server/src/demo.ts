@@ -409,10 +409,6 @@ export class DemoGmail implements GmailApi {
     this.drafts.delete(id);
     console.log(`demo: sent ${id}:\n${Buffer.from(raw, "base64url")}`);
   }
-
-  async sendMessage(raw: string) {
-    console.log(`demo: sent:\n${Buffer.from(raw, "base64url")}`);
-  }
 }
 
 export function demoOAuth(appOrigin: string): Deps["oauth"] {

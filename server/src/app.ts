@@ -14,7 +14,8 @@ import {
 } from "./compose.js";
 import type { Config } from "./config.js";
 import type { ContactSource } from "./contacts.js";
-import { type GmailApi, isRateLimited } from "./gmail.js";
+import { type GmailApi, gmailMessage, isRateLimited } from "./gmail.js";
+import { Outbox } from "./outbox.js";
 import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
 import {
@@ -31,6 +32,8 @@ export interface Deps {
   gmail: GmailApi;
   trusted: TrustedSenders;
   contacts: ContactSource;
+  /** How long a sent message waits, so it can be stopped. */
+  sendDelayMs?: number;
 }
 
 const SESSION_COOKIE = "session";
@@ -62,12 +65,6 @@ function statusOf(err: unknown): number | undefined {
   return e?.response?.status ?? e?.status;
 }
 
-function gmailMessage(err: unknown): string | undefined {
-  const e = err as { response?: { data?: { error?: { message?: unknown } } } };
-  const message = e?.response?.data?.error?.message;
-  return typeof message === "string" ? message : undefined;
-}
-
 export function createApp({
   config,
   store,
@@ -75,8 +72,11 @@ export function createApp({
   gmail,
   trusted,
   contacts,
+  sendDelayMs,
 }: Deps) {
   const app = new Hono();
+  const outbox = new Outbox(store, gmail, sendDelayMs);
+  outbox.resume().catch((err: unknown) => console.error(err));
   const appOrigin = new URL(config.appOrigin);
   const allowedHosts = new Set([
     appOrigin.host,
@@ -286,15 +286,27 @@ export function createApp({
     if (!o.msg.to.trim() && !o.msg.cc.trim() && !o.msg.bcc.trim()) {
       return c.json({ error: "Add at least one recipient" }, 400);
     }
-    if (o.draftId) {
-      await gmail.updateDraft(o.draftId, o.raw, o.msg.threadId);
-      await gmail.sendDraft(o.draftId);
-    } else {
-      await gmail.sendMessage(o.raw, o.msg.threadId);
-    }
-    return c.body(null, 204);
+    let draftId = o.draftId;
+    if (draftId) await gmail.updateDraft(draftId, o.raw, o.msg.threadId);
+    else draftId = (await gmail.createDraft(o.raw, o.msg.threadId)).id;
+    return c.json(await outbox.enqueue(draftId, o.msg), 202);
   });
   api.route("/", composeRoutes);
+
+  api.get("/outbox", async (c) => c.json(await outbox.list()));
+  api.delete("/outbox/:id", async (c) => {
+    const q = await outbox.cancel(c.req.param("id"));
+    if (q === "sending") return c.json({ error: "Already sending" }, 409);
+    if (!q) return c.json({ error: "Already sent" }, 404);
+    return c.json({ draftId: q.draftId, message: q.message });
+  });
+  api.post("/outbox/:id/send", async (c) => {
+    const result = await outbox.sendNow(c.req.param("id"));
+    if (result === "sending") return c.json({ error: "Already sending" }, 409);
+    if (!result) return c.json({ error: "Already sent" }, 404);
+    if (result !== "sent") return c.json(result, 502);
+    return c.body(null, 204);
+  });
 
   api.get("/threads", async (c) => {
     const { labelId, q, pageToken } = c.req.query();

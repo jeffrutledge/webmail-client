@@ -378,6 +378,55 @@ kbd {
   cursor: pointer;
 }
 
+.outbox {
+  border-top: 1px solid var(--border);
+  background: var(--bg-alt);
+  font-size: 13px;
+}
+
+.outbox-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+
+.outbox-row + .outbox-row {
+  border-top: 1px solid var(--border);
+}
+
+.outbox-row:hover {
+  background: var(--selected-dim);
+}
+
+.outbox-row.failed {
+  background: var(--error-bg);
+  color: var(--error-fg);
+}
+
+.outbox-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outbox-row.failed .hint {
+  color: inherit;
+}
+
+.outbox-row button {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
 .statusline.notice {
   background: var(--bg-alt);
   color: var(--fg);

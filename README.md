@@ -25,7 +25,7 @@ The list on the left holds your conversations; the selected one opens up to show
 
 ### Write in Markdown, edit like vim
 
-`c` composes, and `r` / `a` / `f` reply, reply all and forward, as in Gmail. The body is a real vim buffer (CodeMirror with vim bindings). You write Markdown and it is sent as properly styled HTML, with a plain-text alternative. Addresses complete from your Google contacts and the people you email. As in Neovim with [blink.cmp](https://github.com/Saghen/blink.cmp), suggestions start unselected and `Ctrl-j` / `Ctrl-k` pick one. Drafts save to Gmail as you type, so they also show up in the regular Gmail apps.
+`c` composes, and `r` / `a` / `f` reply, reply all and forward, as in Gmail. The body is a real vim buffer (CodeMirror with vim bindings). You write Markdown and it is sent as properly styled HTML, with a plain-text alternative. Addresses complete from your Google contacts and the people you email. As in Neovim with [blink.cmp](https://github.com/Saghen/blink.cmp), suggestions start unselected and `Ctrl-j` / `Ctrl-k` pick one. Drafts save to Gmail as you type, so they also show up in the regular Gmail apps. Sent messages wait 15 seconds in a banner at the bottom: click it (or press `\u`) to stop the send and keep editing.
 
 ![Composing: completing Ada's address with Ctrl-j, writing a Markdown list, editing with dd, u and cw, then sending with Ctrl-Enter](docs/demo/compose.gif)
 
@@ -62,7 +62,8 @@ The list on the left holds your conversations; the selected one opens up to show
 | `e`                 | Archive (the selection, if any)                                    |
 | `I` / `U`           | Mark read / unread (focusing a message marks it read)              |
 | `L`                 | Edit labels                                                        |
-| `u` / `z`           | Undo archive, label and read / unread changes                      |
+| `u` / `z`           | Undo: archive, labels, read / unread, or stop a send               |
+| `\u`                | Stop the latest send and edit it                                   |
 | `\i` / `\I`         | Show images in this message / always from this sender              |
 | `\t`                | Theme colors in messages on / off                                  |
 | `?`                 | Help                                                               |

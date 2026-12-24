@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Credentials } from "google-auth-library";
+import type { QueuedSend } from "./outbox.js";
 
 export interface State {
   tokens?: Credentials;
   sessionHashes: string[];
   trustedImageSenders?: string[];
+  outbox?: QueuedSend[];
 }
 
 export const hashSession = (token: string) =>

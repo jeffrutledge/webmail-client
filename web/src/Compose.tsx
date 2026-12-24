@@ -2,17 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { AddressInput } from "./AddressInput.tsx";
 import { api, AuthError } from "./api.ts";
 import { Editor, type EditorCommands } from "./Editor.tsx";
-import type { Contact, OutgoingMessage } from "./types.ts";
+import type { Contact, OutboxEntry, OutgoingMessage } from "./types.ts";
 
 export type ComposeInit = Partial<OutgoingMessage> & {
   /** Describes the quoted message, e.g. "Quoting Ada". */
   context?: string;
+  /** The Gmail draft this message is already saved as. */
+  draftId?: string;
 };
 
 interface Props {
   init: ComposeInit;
   contacts: Contact[];
   onClose: (notice?: string) => void;
+  /** The message was queued to send; `context` is `init.context`, for reopening it. */
+  onQueued: (entry: OutboxEntry, context?: string) => void;
   onAuthError: () => void;
 }
 
@@ -24,7 +28,13 @@ const errorText = (err: unknown) =>
 const isBlank = (m: OutgoingMessage) =>
   ![m.to, m.cc, m.bcc, m.subject, m.body].some((s) => s.trim());
 
-export function Compose({ init, contacts, onClose, onAuthError }: Props) {
+export function Compose({
+  init,
+  contacts,
+  onClose,
+  onQueued,
+  onAuthError,
+}: Props) {
   const [to, setTo] = useState(init.to ?? "");
   const [cc, setCc] = useState(init.cc ?? "");
   const [bcc, setBcc] = useState(init.bcc ?? "");
@@ -38,7 +48,7 @@ export function Compose({ init, contacts, onClose, onAuthError }: Props) {
   const quote = useRef(init.quote);
   quote.current = keepQuote ? init.quote : undefined;
   const body = useRef(init.body ?? "");
-  const draftId = useRef<string>(undefined);
+  const draftId = useRef(init.draftId);
   const version = useRef(0);
   const savedVersion = useRef(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -102,11 +112,13 @@ export function Compose({ init, contacts, onClose, onAuthError }: Props) {
     clearTimeout(timer.current);
     await queue.current;
     try {
-      await api.send({
-        ...message(),
+      const m = message();
+      const entry = await api.send({
+        ...m,
         ...(draftId.current ? { draftId: draftId.current } : {}),
       });
-      finish("Message sent");
+      onQueued(entry, init.context);
+      finish();
     } catch (err) {
       report("Send failed")(err);
       setBusy(false);

@@ -1,6 +1,8 @@
 import type {
+  CancelledSend,
   Contact,
   Label,
+  OutboxEntry,
   OutgoingMessage,
   Profile,
   ThreadDetail,
@@ -85,6 +87,11 @@ export const api = {
   threadAction: (id: string, action: "archive" | "read" | "unread") =>
     request<void>("POST", `/api/threads/${encodeURIComponent(id)}/${action}`),
   send: (msg: OutgoingMessage & { draftId?: string }) =>
-    request<void>("POST", "/api/send", msg),
+    request<OutboxEntry>("POST", "/api/send", msg),
+  outbox: () => request<OutboxEntry[]>("GET", "/api/outbox"),
+  stopSend: (id: string) =>
+    request<CancelledSend>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
+  sendNow: (id: string) =>
+    request<void>("POST", `/api/outbox/${encodeURIComponent(id)}/send`),
   logout: () => fetch("/auth/logout", { method: "POST" }),
 };
