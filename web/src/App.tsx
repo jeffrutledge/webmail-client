@@ -76,8 +76,11 @@ const cls = (...names: (string | false | undefined)[]) =>
   names.filter(Boolean).join(" ");
 
 const HELP: [string, string][] = [
-  ["j / k", "Next / previous message (scrolls when the message is focused)"],
-  ["J / K", "Next / previous conversation"],
+  [
+    "j / k",
+    "Next / previous conversation (scrolls when the message is focused)",
+  ],
+  ["J / K", "Next / previous message"],
   ["h / l", "Focus the list / the message"],
   ["gg / G", "First / last conversation"],
   ["c", "Compose"],
@@ -435,7 +438,7 @@ export function App() {
     };
     const scroll = (dir: 1 | -1) => {
       if (live.current.pane === 1) frame.current?.scrollBy(dir * 60);
-      else moveMessage(dir);
+      else moveThread(dir);
     };
     const half = (dir: 1 | -1) => {
       if (live.current.pane === 1) {
@@ -560,8 +563,8 @@ export function App() {
       j: () => scroll(1),
       k: () => scroll(-1),
       h: () => setPane(0),
-      J: () => moveThread(1),
-      K: () => moveThread(-1),
+      J: () => moveMessage(1),
+      K: () => moveMessage(-1),
       l: right,
       gg: () => jump("top"),
       G: () => jump("bottom"),

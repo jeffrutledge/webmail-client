@@ -13,7 +13,7 @@ It runs on your own machine. A small Node backend holds your Google login and ta
 
 ### Move around without the mouse
 
-The list on the left holds your conversations; the selected one opens up to show its messages. `j` / `k` step through messages (continuing into the next conversation), `J` / `K` jump between conversations, and `h` / `l` move between the list and the message. `g` then a letter goes to a mailbox: `gi` inbox, `gs` sent, `gd` drafts, `gp` spam, `ga` all mail.
+The list on the left holds your conversations; the selected one opens up to show its messages. `j` / `k` move between conversations, `J` / `K` step through messages (continuing into the next conversation), and `h` / `l` move between the list and the message. `g` then a letter goes to a mailbox: `gi` inbox, `gs` sent, `gd` drafts, `gp` spam, `ga` all mail.
 
 ![Moving through conversations and messages with j, k, J, K, h and l, then jumping to Sent and back to the Inbox](docs/demo/navigate.gif)
 
@@ -45,26 +45,26 @@ The list on the left holds your conversations; the selected one opens up to show
 <details>
 <summary>All keyboard shortcuts</summary>
 
-| Keys                | Action                                                        |
-| ------------------- | ------------------------------------------------------------- |
-| `j` / `k`           | Next / previous message (scrolls when the message is focused) |
-| `J` / `K`           | Next / previous conversation                                  |
-| `h` / `l`           | Focus the list / the message                                  |
-| `gg` / `G`          | First / last conversation                                     |
-| `Ctrl-d` / `Ctrl-u` | Half page down / up                                           |
-| `gi` / `gs` / `gd`  | Go to inbox / sent / drafts                                   |
-| `gp` / `ga`         | Go to spam / all mail                                         |
-| `\fl`               | Go to a label (fuzzy finder)                                  |
-| `/`                 | Search (Gmail search syntax)                                  |
-| `c`                 | Compose                                                       |
-| `r` / `a` / `f`     | Reply / reply all / forward                                   |
-| `x`                 | Select / unselect a conversation (`Esc` clears)               |
-| `e`                 | Archive (the selection, if any)                               |
-| `I` / `U`           | Mark read / unread (focusing a message marks it read)         |
-| `L`                 | Edit labels                                                   |
-| `\i` / `\I`         | Show images in this message / always from this sender         |
-| `\t`                | Theme colors in messages on / off                             |
-| `?`                 | Help                                                          |
+| Keys                | Action                                                             |
+| ------------------- | ------------------------------------------------------------------ |
+| `j` / `k`           | Next / previous conversation (scrolls when the message is focused) |
+| `J` / `K`           | Next / previous message                                            |
+| `h` / `l`           | Focus the list / the message                                       |
+| `gg` / `G`          | First / last conversation                                          |
+| `Ctrl-d` / `Ctrl-u` | Half page down / up                                                |
+| `gi` / `gs` / `gd`  | Go to inbox / sent / drafts                                        |
+| `gp` / `ga`         | Go to spam / all mail                                              |
+| `\fl`               | Go to a label (fuzzy finder)                                       |
+| `/`                 | Search (Gmail search syntax)                                       |
+| `c`                 | Compose                                                            |
+| `r` / `a` / `f`     | Reply / reply all / forward                                        |
+| `x`                 | Select / unselect a conversation (`Esc` clears)                    |
+| `e`                 | Archive (the selection, if any)                                    |
+| `I` / `U`           | Mark read / unread (focusing a message marks it read)              |
+| `L`                 | Edit labels                                                        |
+| `\i` / `\I`         | Show images in this message / always from this sender              |
+| `\t`                | Theme colors in messages on / off                                  |
+| `?`                 | Help                                                               |
 
 In the compose and label editors you are in vim. `:w` saves, `:q` closes and `:q!` discards. `Ctrl-Enter` sends.
 
