@@ -14,7 +14,7 @@ export type ThreadQuery =
   { labelId: string } | { q: string } | Record<string, never>;
 
 async function request<T>(
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<T> {
@@ -77,6 +77,11 @@ export const api = {
       `/api/threads/${encodeURIComponent(id)}/labels`,
       { names },
     ),
+  changeThreadLabels: (id: string, add: string[], remove: string[]) =>
+    request<void>("PATCH", `/api/threads/${encodeURIComponent(id)}/labels`, {
+      add,
+      remove,
+    }),
   threadAction: (id: string, action: "archive" | "read" | "unread") =>
     request<void>("POST", `/api/threads/${encodeURIComponent(id)}/${action}`),
   send: (msg: OutgoingMessage & { draftId?: string }) =>

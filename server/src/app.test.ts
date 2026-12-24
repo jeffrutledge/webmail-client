@@ -539,6 +539,38 @@ test("sets a thread's labels and archives", async () => {
   ).toBe(404);
 });
 
+test("adds and removes label ids on a thread", async () => {
+  const { session } = await login();
+  const patch = (body: unknown) =>
+    req("/api/threads/t1/labels", {
+      method: "PATCH",
+      headers: {
+        cookie: `session=${session}`,
+        origin: `http://${HOST}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  expect((await patch({ add: ["INBOX"], remove: ["Label_1"] })).status).toBe(
+    204,
+  );
+  expect(deps.gmail.modifyThreadLabels).toHaveBeenCalledWith(
+    "t1",
+    ["INBOX"],
+    ["Label_1"],
+  );
+  for (const bad of [
+    { add: ["INBOX"] },
+    { add: ["a b"], remove: [] },
+    { add: ["INBOX"], remove: ["INBOX"] },
+  ]) {
+    expect((await patch(bad)).status).toBe(400);
+  }
+  expect((await patch({ add: [], remove: [] })).status).toBe(204);
+  expect(deps.gmail.modifyThreadLabels).toHaveBeenCalledTimes(1);
+});
+
 test("serves THEME_FILE as css without a session", async () => {
   expect(await (await req("/theme.css")).text()).toBe("");
 

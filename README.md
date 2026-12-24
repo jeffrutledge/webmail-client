@@ -31,7 +31,7 @@ The list on the left holds your conversations; the selected one opens up to show
 
 ### Triage in bulk
 
-`x` selects conversations, and the usual keys then act on all of them: `e` archives, `I` / `U` mark read or unread, and `L` edits labels. Labels open as a small text buffer with one label per line, with completion. Delete a line to remove a label; add one to apply it.
+`x` selects conversations, and the usual keys then act on all of them: `e` archives, `I` / `U` mark read or unread, and `L` edits labels. `u` (or Gmail's `z`) undoes any of them. Labels open as a small text buffer with one label per line, with completion. Delete a line to remove a label; add one to apply it.
 
 ![Selecting three conversations with x, adding the Travel label to all of them, then archiving them with e](docs/demo/triage.gif)
 
@@ -62,6 +62,7 @@ The list on the left holds your conversations; the selected one opens up to show
 | `e`                 | Archive (the selection, if any)                                    |
 | `I` / `U`           | Mark read / unread (focusing a message marks it read)              |
 | `L`                 | Edit labels                                                        |
+| `u` / `z`           | Undo archive, label and read / unread changes                      |
 | `\i` / `\I`         | Show images in this message / always from this sender              |
 | `\t`                | Theme colors in messages on / off                                  |
 | `?`                 | Help                                                               |

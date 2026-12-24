@@ -30,6 +30,7 @@ import {
 } from "./labels.ts";
 import { replyInit, type ReplyMode } from "./reply.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
+import { applyDelta, labelDelta, restoreThread } from "./undo.ts";
 import type {
   Contact,
   Label,
@@ -47,11 +48,27 @@ const LabelEditor = lazy(() =>
 
 interface LabelEdit {
   /** Each thread with its current user label names. */
-  threads: { id: string; names: string[] }[];
+  threads: {
+    id: string;
+    names: string[];
+    thread: ThreadSummary;
+    index: number;
+  }[];
   subject: string;
   /** Labels shown for editing: those every thread has. */
   current: string[];
 }
+
+/** A label change that `u` can reverse. */
+interface UndoEntry {
+  /** What was done, e.g. "archive". */
+  what: string;
+  view: View;
+  /** Each thread as it was, where it was listed, and its labels after. */
+  changes: { thread: ThreadSummary; index: number; after: string[] }[];
+}
+
+const UNDO_DEPTH = 50;
 
 /** 0: conversations, with the selected one's messages under it; 1: the message. */
 type Pane = 0 | 1;
@@ -87,6 +104,7 @@ const HELP: [string, string][] = [
   ["r / a / f", "Reply / reply all / forward"],
   ["x", "Select / unselect conversation (Esc clears)"],
   ["e", "Archive (the selection, if any)"],
+  ["u / z", "Undo archive, label and read / unread changes"],
   ["I / U", "Mark read / unread (opening a thread marks it read)"],
   ["L", "Edit labels (of the selection: the labels they share)"],
   ["/", "Search (Gmail search syntax)"],
@@ -419,6 +437,66 @@ export function App() {
     });
   }, []);
 
+  const relabelDetail = useCallback(
+    (threadId: string, delta: { add: string[]; remove: string[] }) =>
+      setDetails((prev) => {
+        const d = prev[threadId];
+        if (!d) return prev;
+        const messages = d.messages.map((m) => ({
+          ...m,
+          labelIds: applyDelta(m.labelIds, delta),
+        }));
+        return { ...prev, [threadId]: { ...d, messages } };
+      }),
+    [],
+  );
+
+  const undoStack = useRef<UndoEntry[]>([]);
+  const pushUndo = useCallback((entry: UndoEntry) => {
+    const changes = entry.changes.filter(({ thread, after }) => {
+      const { add, remove } = labelDelta(thread.labelIds, after);
+      return add.length + remove.length > 0;
+    });
+    if (changes.length === 0) return;
+    undoStack.current = [
+      ...undoStack.current.slice(1 - UNDO_DEPTH),
+      { ...entry, changes },
+    ];
+  }, []);
+
+  const undo = useCallback(() => {
+    const top = undoStack.current.pop();
+    if (!top) {
+      setNotice("Nothing to undo");
+      return;
+    }
+    const view = viewRef.current;
+    const labelId = view.kind === "label" ? view.labelId : undefined;
+    const reinsert = view === top.view;
+    for (const { thread, index, after } of top.changes) {
+      const delta = labelDelta(after, thread.labelIds);
+      setThreads((prev) =>
+        restoreThread(prev, thread, index, delta, {
+          ...(labelId ? { labelId } : {}),
+          reinsert,
+        }),
+      );
+      relabelDetail(thread.id, delta);
+      api
+        .changeThreadLabels(thread.id, delta.add, delta.remove)
+        .catch((err: unknown) => {
+          relabelDetail(thread.id, labelDelta(thread.labelIds, after));
+          fail(err);
+        });
+    }
+    const first = top.changes[0];
+    if (reinsert && first) {
+      const count = live.current.threads.length + top.changes.length;
+      setThreadIdx(clamp(first.index, 0, count - 1));
+    }
+    setNotice(`Undid ${top.what}`);
+  }, [fail, relabelDetail]);
+
   const { sequencer, actions } = useMemo(() => {
     const goToThread = (index: number, at: "first" | "last" = "last") => {
       const { threads, threadIdx } = live.current;
@@ -500,6 +578,15 @@ export function App() {
       const list = targets();
       if (list.length === 0) return;
       const { view } = live.current;
+      pushUndo({
+        what: "archive",
+        view,
+        changes: list.map(({ thread, index }) => ({
+          thread,
+          index,
+          after: thread.labelIds.filter((l) => l !== "INBOX"),
+        })),
+      });
       for (const { thread } of list) {
         applyLabels(
           thread.id,
@@ -508,9 +595,7 @@ export function App() {
       }
       setChecked(new Set());
       setNotice(
-        list.length === 1
-          ? "Archived"
-          : `Archived ${list.length} conversations`,
+        `${list.length === 1 ? "Archived" : `Archived ${list.length} conversations`} · u to undo`,
       );
       for (const { thread, index } of list) {
         api.threadAction(thread.id, "archive").catch((err: unknown) => {
@@ -532,9 +617,11 @@ export function App() {
           .filter((l) => l.type === "user")
           .map((l) => [l.id, l.name]),
       );
-      const threads = list.map(({ thread }) => ({
+      const threads = list.map(({ thread, index }) => ({
         id: thread.id,
         names: thread.labelIds.flatMap((id) => user.get(id) ?? []),
+        thread,
+        index,
       }));
       setLabelEdit({
         threads,
@@ -544,6 +631,22 @@ export function App() {
             : `${list.length} conversations`,
         current: commonLabels(threads.map((t) => t.names)),
       });
+    };
+    const setRead = (unread: boolean) => {
+      const list = targets();
+      pushUndo({
+        what: unread ? "mark as unread" : "mark as read",
+        view: live.current.view,
+        changes: list.map(({ thread, index }) => ({
+          thread,
+          index,
+          after: unread
+            ? [...new Set([...thread.labelIds, "UNREAD"])]
+            : thread.labelIds.filter((l) => l !== "UNREAD"),
+        })),
+      });
+      for (const { thread } of list) markRead(thread.id, unread);
+      if (unread && list.length > 0) setPane(0);
     };
     const reply = (mode: ReplyMode) => {
       const { message, me } = live.current;
@@ -584,14 +687,10 @@ export function App() {
       a: () => reply("replyAll"),
       f: () => reply("forward"),
       e: archive,
-      I: () => {
-        for (const { thread } of targets()) markRead(thread.id, false);
-      },
-      U: () => {
-        const list = targets();
-        for (const { thread } of list) markRead(thread.id, true);
-        if (list.length > 0) setPane(0);
-      },
+      I: () => setRead(false),
+      U: () => setRead(true),
+      u: undo,
+      z: undo,
       L: editLabels,
       "/": () => {
         const { view } = live.current;
@@ -605,7 +704,7 @@ export function App() {
       ga: () => setView({ kind: "all" }),
     });
     return { sequencer, actions };
-  }, [fail]);
+  }, [fail, applyLabels, markRead, pushUndo, undo]);
 
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
@@ -851,6 +950,7 @@ export function App() {
             available={userLabelNames}
             onClose={() => setLabelEdit(undefined)}
             onSave={async (names) => {
+              const changes: UndoEntry["changes"] = [];
               try {
                 const created: Label[] = [];
                 const single = labelEdit.threads.length === 1;
@@ -864,6 +964,11 @@ export function App() {
                   created.push(...result.created);
                   setLabels((prev) => [...prev, ...result.created]);
                   applyLabels(t.id, result.labelIds);
+                  changes.push({
+                    thread: t.thread,
+                    index: t.index,
+                    after: result.labelIds,
+                  });
                 }
                 setLabelEdit(undefined);
                 setNotice(
@@ -874,6 +979,8 @@ export function App() {
               } catch (err) {
                 if (err instanceof AuthError) setAuth("out");
                 throw err;
+              } finally {
+                pushUndo({ what: "label change", view, changes });
               }
             }}
           />

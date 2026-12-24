@@ -17,7 +17,11 @@ import type { ContactSource } from "./contacts.js";
 import { type GmailApi, isRateLimited } from "./gmail.js";
 import { sniffImage } from "./image.js";
 import { hashSession, type Store } from "./store.js";
-import { parseLabelNames, setThreadLabels } from "./threadLabels.js";
+import {
+  parseLabelChange,
+  parseLabelNames,
+  setThreadLabels,
+} from "./threadLabels.js";
 import type { TrustedSenders } from "./trustedSenders.js";
 
 export interface Deps {
@@ -305,6 +309,18 @@ export function createApp({
     const result = await setThreadLabels(gmail, c.req.param("id"), names);
     if ("error" in result) return c.json({ error: result.error }, 400);
     return c.json(result);
+  });
+  api.patch("/threads/:id/labels", async (c) => {
+    const change = parseLabelChange(await c.req.json().catch(() => undefined));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    if (change.add.length || change.remove.length) {
+      await gmail.modifyThreadLabels(
+        c.req.param("id"),
+        change.add,
+        change.remove,
+      );
+    }
+    return c.body(null, 204);
   });
   const threadActions: Record<string, [add: string[], remove: string[]]> = {
     archive: [[], ["INBOX"]],

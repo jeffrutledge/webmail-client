@@ -23,6 +23,25 @@ export function parseLabelNames(input: unknown): string[] | string {
   return [...out.values()];
 }
 
+/** Validates a request body of the form { add: string[], remove: string[] } of label IDs. */
+export function parseLabelChange(
+  input: unknown,
+): { add: string[]; remove: string[] } | string {
+  const o = input as { add?: unknown; remove?: unknown } | null;
+  const ids = (v: unknown) =>
+    Array.isArray(v) &&
+    v.length <= MAX_LABELS &&
+    v.every((id) => typeof id === "string" && /^[\w-]{1,200}$/.test(id))
+      ? (v as string[])
+      : undefined;
+  const add = ids(o?.add);
+  const remove = ids(o?.remove);
+  if (!add || !remove || add.some((id) => remove.includes(id))) {
+    return "invalid label change";
+  }
+  return { add, remove };
+}
+
 /**
  * Makes `names` the thread's user labels, creating labels that don't exist yet.
  * System labels (Inbox, Starred, …) are left as they are.
