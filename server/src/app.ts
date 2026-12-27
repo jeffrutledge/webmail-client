@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { OAuth2Client } from "google-auth-library";
 import { GMAIL_SCOPE, LOGIN_SCOPES, randomToken } from "./auth.js";
-import type { Quote } from "./api-types.js";
+import type { Quote, Upload } from "./api-types.js";
 import {
   buildMime,
   buildQuote,
@@ -25,6 +26,7 @@ import {
   setThreadLabels,
 } from "./threadLabels.js";
 import type { TrustedSenders } from "./trustedSenders.js";
+import { MAX_ATTACHMENTS_SIZE, Uploads } from "./uploads.js";
 
 export interface Deps {
   config: Pick<Config, "port" | "appOrigin" | "themeFile">;
@@ -35,6 +37,8 @@ export interface Deps {
   contacts: ContactSource;
   /** How long a sent message waits, so it can be stopped. */
   sendDelayMs?: number;
+  /** Defaults to an `uploads` folder in the store's directory. */
+  uploads?: Uploads;
 }
 
 const SESSION_COOKIE = "session";
@@ -74,8 +78,13 @@ export function createApp({
   trusted,
   contacts,
   sendDelayMs,
+  uploads = new Uploads(join(store.dir, "uploads")),
 }: Deps) {
   const app = new Hono();
+  const prune = () =>
+    uploads.prune().catch((err: unknown) => console.error(err));
+  void prune();
+  setInterval(prune, 60 * 60 * 1000).unref?.();
   const outbox = new Outbox(store, gmail, sendDelayMs);
   outbox.resume().catch((err: unknown) => console.error(err));
   const appOrigin = new URL(config.appOrigin);
@@ -254,11 +263,33 @@ export function createApp({
     const msg = parseOutgoing(body, { strict });
     if (typeof msg === "string") return { error: msg } as const;
     const draftId = (body as { draftId?: unknown }).draftId;
+    const files = await Promise.all(
+      (msg.attachments ?? []).map(async (a) => ({
+        filename: a.filename,
+        mimeType: a.mimeType,
+        data: await uploads.get(a.id),
+      })),
+    );
+    const lost = files.find((f) => !f.data);
+    if (lost) {
+      return {
+        error: `${lost.filename || "An attachment"} is no longer available: attach it again`,
+      } as const;
+    }
+    const quote = msg.quote ? await resolveQuote(msg.quote) : undefined;
+    const size = [...files, ...(quote?.attachments ?? [])].reduce(
+      (n, f) => n + f.data!.length,
+      0,
+    );
+    if (size > MAX_ATTACHMENTS_SIZE) {
+      return { error: "Attachments add up to more than 25 MB" } as const;
+    }
     return {
       msg,
       raw: encodeRaw(
         buildMime(msg, {
-          ...(msg.quote ? { quote: await resolveQuote(msg.quote) } : {}),
+          ...(quote ? { quote } : {}),
+          attachments: files.map((f) => ({ ...f, data: f.data! })),
         }),
       ),
       draftId: typeof draftId === "string" && draftId ? draftId : undefined,
@@ -295,6 +326,28 @@ export function createApp({
   });
   api.route("/", composeRoutes);
 
+  api.post(
+    "/uploads",
+    bodyLimit({
+      maxSize: MAX_ATTACHMENTS_SIZE,
+      onError: (c) =>
+        c.json({ error: "Attachments can be at most 25 MB" }, 413),
+    }),
+    async (c) => {
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      const type = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
+      const upload: Upload = {
+        id: await uploads.put(bytes),
+        filename: (c.req.query("name") ?? "").slice(0, 255),
+        mimeType: /^[\w.+-]+\/[\w.+-]+$/.test(type)
+          ? type
+          : "application/octet-stream",
+        size: bytes.length,
+      };
+      return c.json(upload);
+    },
+  );
+
   api.get("/outbox", async (c) => c.json(await outbox.list()));
   api.delete("/outbox/:id", async (c) => {
     const q = await outbox.cancel(c.req.param("id"));
@@ -319,7 +372,19 @@ export function createApp({
     const thread = draft.inReplyTo
       ? (await gmail.getThread(draft.message.threadId)).messages
       : [];
-    return c.json({ draftId: draft.id, ...draftToOutgoing(draft, thread) });
+    const { attachments, ...opened } = draftToOutgoing(draft, thread);
+    const uploaded = await Promise.all(
+      attachments.map(async (a): Promise<Upload> => ({
+        id: await uploads.put(
+          await gmail.attachment(draft.message.id, a.attachmentId),
+        ),
+        filename: a.filename,
+        mimeType: a.mimeType,
+        size: a.size,
+      })),
+    );
+    if (uploaded.length) opened.message.attachments = uploaded;
+    return c.json({ draftId: draft.id, ...opened });
   });
 
   api.get("/threads", async (c) => {

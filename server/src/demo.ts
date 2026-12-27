@@ -236,7 +236,7 @@ function buildThread(i: number): ThreadDetail {
               {
                 filename: "notes.txt",
                 mimeType: "text/plain",
-                size: 26,
+                size: 23,
                 attachmentId: "part:3",
                 contentId: "notes@demo",
               },
@@ -246,7 +246,7 @@ function buildThread(i: number): ThreadDetail {
                 {
                   filename: "report.pdf",
                   mimeType: "application/pdf",
-                  size: 12345,
+                  size: 20,
                   attachmentId: "att",
                 },
               ]
@@ -308,13 +308,27 @@ function parseDemoMime(raw: string) {
     ).exec(mime);
     return m ? Buffer.from(m[1]!, "base64").toString() : undefined;
   };
-  return { header: (name: string) => headers.get(name) ?? "", part };
+  const attachments = [
+    ...mime.matchAll(
+      /Content-Type: ([^;\r\n]+);[^\r\n]*\r\nContent-Disposition: attachment; filename(?:="([^"]*)"|\*=UTF-8''([^\r\n]*))\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)/g,
+    ),
+  ].map((m) => ({
+    mimeType: m[1]!,
+    filename: m[2] ?? decodeURIComponent(m[3]!),
+    data: Buffer.from(m[4]!, "base64"),
+  }));
+  return {
+    header: (name: string) => headers.get(name) ?? "",
+    part,
+    attachments,
+  };
 }
 
 export class DemoGmail implements GmailApi {
   private drafts = new Map<string, Omit<DraftMessage, "id">>();
   private draftCount = 0;
   private versions = 0;
+  private files = new Map<string, Uint8Array>();
 
   constructor() {
     for (const t of THREADS) {
@@ -340,7 +354,7 @@ export class DemoGmail implements GmailApi {
   private saveDraft(id: string, raw: string, threadId?: string) {
     const old = this.drafts.get(id);
     if (old) this.unlink(old.message, false);
-    const { header, part } = parseDemoMime(raw);
+    const { header, part, attachments } = parseDemoMime(raw);
     const wanted = threadId ?? old?.message.threadId;
     let thread = THREADS.find((t) => t.id === wanted);
     if (!thread) {
@@ -364,7 +378,16 @@ export class DemoGmail implements GmailApi {
       references: header("references"),
       text,
       ...(part("text/html") ? { html: part("text/html")! } : {}),
-      attachments: [],
+      attachments: attachments.map((a, i) => {
+        const attachmentId = `${messageId}-a${i}`;
+        this.files.set(attachmentId, a.data);
+        return {
+          filename: a.filename,
+          mimeType: a.mimeType,
+          size: a.data.length,
+          attachmentId,
+        };
+      }),
     };
     thread.messages.push(message);
     this.drafts.set(id, {
@@ -428,6 +451,8 @@ export class DemoGmail implements GmailApi {
 
   async attachment(_messageId: string, id: string): Promise<Uint8Array> {
     if (id === "logo") return INLINE_LOGO;
+    const file = this.files.get(id);
+    if (file) return file;
     return new TextEncoder().encode(`demo attachment ${id}\n`);
   }
 

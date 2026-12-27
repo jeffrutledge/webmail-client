@@ -2,12 +2,15 @@ import { randomBytes } from "node:crypto";
 import { marked } from "marked";
 import { formatAddress, parseAddress, splitAddressList } from "./addresses.js";
 import type {
+  Attachment,
   MessageView,
   OpenedDraft,
   OutgoingMessage,
   Quote,
+  Upload,
 } from "./api-types.js";
 import type { DraftMessage } from "./gmail.js";
+import { UPLOAD_ID } from "./uploads.js";
 
 const MAX_BODY = 1_000_000;
 
@@ -60,6 +63,34 @@ export function parseOutgoing(
     }
     quote = { messageId: q.messageId, mode: q.mode };
   }
+  const attachments: Upload[] = [];
+  if (o.attachments !== undefined && o.attachments !== null) {
+    if (!Array.isArray(o.attachments) || o.attachments.length > 100) {
+      return "invalid attachments";
+    }
+    for (const a of o.attachments as Record<string, unknown>[]) {
+      if (
+        typeof a !== "object" ||
+        a === null ||
+        typeof a.id !== "string" ||
+        !UPLOAD_ID.test(a.id) ||
+        typeof a.filename !== "string" ||
+        a.filename.length > 255 ||
+        typeof a.mimeType !== "string" ||
+        a.mimeType.length > 255 ||
+        !Number.isSafeInteger(a.size) ||
+        (a.size as number) < 0
+      ) {
+        return "invalid attachments";
+      }
+      attachments.push({
+        id: a.id,
+        filename: a.filename,
+        mimeType: a.mimeType,
+        size: a.size as number,
+      });
+    }
+  }
   return {
     to: msg.to,
     cc: msg.cc,
@@ -70,6 +101,7 @@ export function parseOutgoing(
     ...(msg.threadId ? { threadId: msg.threadId } : {}),
     ...(msg.inReplyTo ? { inReplyTo: msg.inReplyTo } : {}),
     ...(msg.references ? { references: msg.references } : {}),
+    ...(attachments.length ? { attachments } : {}),
   };
 }
 
@@ -311,7 +343,10 @@ export function findQuote(
 export function draftToOutgoing(
   draft: DraftMessage,
   thread: MessageView[],
-): Omit<OpenedDraft, "draftId"> {
+): Omit<OpenedDraft, "draftId"> & {
+  /** The draft's own attachments, not those its quote brings. */
+  attachments: Attachment[];
+} {
   const v = draft.message;
   let body = lf(v.text ?? htmlToText(v.html ?? "")).trimEnd();
   let quote: Quote | undefined;
@@ -324,16 +359,18 @@ export function draftToOutgoing(
     quote = { messageId: original!.id, mode: found.mode };
   }
 
-  const dropped =
-    quote?.mode === "forward"
-      ? 0
-      : v.attachments.filter((a) => !(quote && a.contentId)).length;
-  const warnings = [
-    ...(v.html && !v.html.startsWith(BODY_OPEN)
-      ? ["Saving replaces this draft's formatting with your Markdown"]
-      : []),
-    ...(dropped ? ["Saving drops this draft's attachments"] : []),
-  ];
+  const fromQuote = quote
+    ? original!.attachments.filter(
+        (a) => quote.mode === "forward" || a.contentId,
+      )
+    : [];
+  const attachments = v.attachments.filter((a) => {
+    const i = fromQuote.findIndex(
+      (q) => q.filename === a.filename && q.size === a.size,
+    );
+    if (i >= 0) fromQuote.splice(i, 1);
+    return i < 0;
+  });
   return {
     message: {
       to: v.to,
@@ -346,7 +383,12 @@ export function draftToOutgoing(
       ...(v.references ? { references: v.references } : {}),
       ...(quote ? { quote } : {}),
     },
-    ...(warnings.length ? { warning: warnings.join(". ") } : {}),
+    attachments,
+    ...(v.html && !v.html.startsWith(BODY_OPEN)
+      ? {
+          warning: "Saving replaces this draft's formatting with your Markdown",
+        }
+      : {}),
   };
 }
 
@@ -403,7 +445,13 @@ export function buildMime(
   {
     boundary = `b_${randomBytes(12).toString("hex")}`,
     quote,
-  }: { boundary?: string; quote?: QuoteMaterial } = {},
+    attachments = [],
+  }: {
+    boundary?: string;
+    quote?: QuoteMaterial;
+    /** Files attached to the message itself. */
+    attachments?: QuoteAttachment[];
+  } = {},
 ): string {
   const headers: [string, string][] = [];
   for (const [name, field] of [
@@ -425,7 +473,10 @@ export function buildMime(
     textPart("text/html", html),
   ]);
   const inline = quote?.attachments.filter((a) => a.contentId) ?? [];
-  const regular = quote?.attachments.filter((a) => !a.contentId) ?? [];
+  const regular = [
+    ...(quote?.attachments.filter((a) => !a.contentId) ?? []),
+    ...attachments,
+  ];
   if (inline.length) {
     body = multipart("related", `${boundary}_rel`, [
       body,

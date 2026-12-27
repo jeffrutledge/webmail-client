@@ -460,6 +460,64 @@ test("opens a Gmail draft for editing, unless it is waiting to send", async () =
   expect(queued.status).toBe(409);
 });
 
+test("uploaded files are attached, and a reopened draft keeps its own", async () => {
+  const { session } = await login();
+  const headers = {
+    cookie: `session=${session}`,
+    origin: `http://${HOST}`,
+  };
+  const uploaded = await req("/api/uploads?name=notes.txt", {
+    method: "POST",
+    headers: { ...headers, "content-type": "text/plain" },
+    body: "hello",
+  });
+  const upload = (await uploaded.json()) as { id: string };
+  expect(upload).toEqual({
+    id: expect.any(String),
+    filename: "notes.txt",
+    mimeType: "text/plain",
+    size: 5,
+  });
+
+  const draft = (attachments: unknown) =>
+    req("/api/drafts", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ to: "", body: "x", attachments }),
+    });
+  expect((await draft([upload])).status).toBe(200);
+  const raw = Buffer.from(
+    vi.mocked(deps.gmail.createDraft).mock.calls[0]![0],
+    "base64url",
+  ).toString();
+  expect(raw).toContain('filename="notes.txt"');
+  expect(raw).toContain(Buffer.from("hello").toString("base64"));
+
+  const lost = await draft([
+    { ...upload, id: "0b6f6a8e-0c52-4f0e-9d3c-6d9d6a0e7f11" },
+  ]);
+  expect(await lost.json()).toEqual({
+    error: "notes.txt is no longer available: attach it again",
+  });
+
+  const original = await deps.gmail.getMessage("m1");
+  vi.mocked(deps.gmail.findDraft).mockResolvedValue({
+    id: "d1",
+    bcc: "",
+    inReplyTo: "",
+    message: { ...original, id: "dm1", text: "Draft" },
+  });
+  vi.mocked(deps.gmail.attachment).mockResolvedValue(Buffer.from("pdf"));
+  const opened = (await (
+    await req("/api/messages/dm1/draft", { headers })
+  ).json()) as { message: { attachments: { id: string }[] } };
+  expect(opened.message.attachments).toEqual([
+    expect.objectContaining({ filename: "logo.png" }),
+    expect.objectContaining({ filename: "report.pdf", size: 3 }),
+  ]);
+  expect(deps.gmail.attachment).toHaveBeenCalledWith("dm1", "pdf");
+});
+
 test("send rejects invalid recipients and cross-origin requests", async () => {
   const { session } = await login();
   const post = (body: unknown, origin = `http://${HOST}`) =>

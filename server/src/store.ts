@@ -18,7 +18,7 @@ export class Store {
   private file: string;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private dir: string) {
+  constructor(readonly dir: string) {
     this.file = join(dir, "state.json");
   }
 

@@ -252,6 +252,7 @@ describe("draftToOutgoing", () => {
           references: "<m1@example.com>",
           quote: { messageId: "m1", mode },
         },
+        attachments: [],
       });
     }
     const empty = draftToOutgoing(
@@ -259,6 +260,29 @@ describe("draftToOutgoing", () => {
       [quoted],
     );
     expect(empty.message).toMatchObject({ body: "", quote: { mode: "reply" } });
+  });
+
+  test("keeps the draft's own attachments, not the quote's", () => {
+    const pdf = { filename: "a.pdf", mimeType: "application/pdf", size: 3 };
+    const original = {
+      ...quoted,
+      attachments: [{ ...pdf, attachmentId: "o1" }],
+    };
+    const own = {
+      filename: "b.txt",
+      mimeType: "text/plain",
+      size: 1,
+      attachmentId: "d2",
+    };
+    const opened = draftToOutgoing(
+      draft({
+        text: `FYI\n\n${buildQuote(original, "forward").text}`,
+        attachments: [{ ...pdf, attachmentId: "d1" }, own],
+      }),
+      [original],
+    );
+    expect(opened.message.quote?.mode).toBe("forward");
+    expect(opened.attachments).toEqual([own]);
   });
 
   test("regenerates a quote that was edited or written elsewhere", () => {
@@ -294,7 +318,8 @@ describe("draftToOutgoing", () => {
     );
     expect(opened.message.body).toBe(text);
     expect(opened.message.quote).toBeUndefined();
-    expect(opened.warning).toMatch(/formatting.*attachments/);
+    expect(opened.warning).toMatch(/formatting/);
+    expect(opened.attachments).toHaveLength(1);
   });
 });
 
@@ -307,4 +332,31 @@ test("finds the quote at the end of a message", () => {
   expect(findQuote(replyToForward)?.mode).toBe("reply");
   expect(findQuote("Note:\n> a blockquote")).toBeUndefined();
   expect(findQuote("On Monday I wrote:\nmore text")).toBeUndefined();
+});
+
+test("attaches uploaded files", () => {
+  const id = "0b6f6a8e-0c52-4f0e-9d3c-6d9d6a0e7f11";
+  const upload = { id, filename: "ünï.txt", mimeType: "text/plain", size: 2 };
+  expect(parseOutgoing({ ...base, attachments: [upload] })).toEqual({
+    ...base,
+    attachments: [upload],
+  });
+  expect(
+    parseOutgoing({ ...base, attachments: [{ ...upload, id: "../x" }] }),
+  ).toBe("invalid attachments");
+  expect(parseOutgoing({ ...base, attachments: "x" })).toBe(
+    "invalid attachments",
+  );
+
+  const mime = buildMime(base, {
+    boundary: "B",
+    attachments: [
+      { filename: "ünï.txt", mimeType: "text/plain", data: Buffer.from("hi") },
+    ],
+  });
+  expect(mime).toContain('Content-Type: multipart/mixed; boundary="B_mix"');
+  expect(mime).toContain(
+    "Content-Disposition: attachment; filename*=UTF-8''%C3%BCn%C3%AF.txt",
+  );
+  expect(mime).toContain(Buffer.from("hi").toString("base64"));
 });

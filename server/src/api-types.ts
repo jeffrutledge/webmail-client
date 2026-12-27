@@ -65,6 +65,15 @@ export interface OutgoingMessage {
   references?: string;
   /** Appends this message Gmail-style: quoted for a reply, inline with its attachments for a forward. */
   quote?: Quote;
+  attachments?: Upload[];
+}
+
+/** A file attached in compose, held by the backend until it is sent. */
+export interface Upload {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
 }
 
 export interface Quote {
@@ -92,7 +101,7 @@ export interface CancelledSend {
 
 /** A draft from Gmail, to edit again. */
 export interface OpenedDraft extends CancelledSend {
-  /** What saving it would lose, if it wasn't written here. */
+  /** What saving it would change, if it wasn't written here. */
   warning?: string;
 }
 
