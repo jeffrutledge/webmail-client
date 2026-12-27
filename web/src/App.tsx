@@ -484,6 +484,7 @@ export function App() {
   /** Reloads the current view's first page, keeping the selected conversation. */
   const refreshThreads = useCallback(
     (manual: boolean) => {
+      if (manual) setNotice("Refreshing…");
       if (refreshingThreads.current || live.current.loadingThreads) return;
       if (!manual && Date.now() - lastThreadsRefresh.current < 30_000) return;
       refreshingThreads.current = true;
