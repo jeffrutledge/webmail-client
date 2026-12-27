@@ -5,6 +5,7 @@ import {
   buildQuote,
   draftToOutgoing,
   encodeHeaderText,
+  findQuote,
   htmlBody,
   htmlToText,
   markdownToHtml,
@@ -260,10 +261,25 @@ describe("draftToOutgoing", () => {
     expect(empty.message).toMatchObject({ body: "", quote: { mode: "reply" } });
   });
 
-  test("keeps an edited quote in the body and warns about other drafts", () => {
+  test("regenerates a quote that was edited or written elsewhere", () => {
     const opened = draftToOutgoing(
       draft({
-        text: "Hi\n\nOn a day, Ada wrote:\n> Lunch?",
+        text: "Hi\n\nOn Mon, Dec 1, 2026 at 12:00 PM Ada <\nada@example.com> wrote:\n\n> Lun\n>",
+      }),
+      [quoted],
+    );
+    expect(opened.message).toMatchObject({
+      body: "Hi",
+      quote: { messageId: "m1", mode: "reply" },
+    });
+    expect(opened.warning).toBeUndefined();
+  });
+
+  test("keeps the text whole without the quoted message, and warns about other drafts", () => {
+    const text = "Hi\n\nOn a day, Ada wrote:\n> Lunch?";
+    const opened = draftToOutgoing(
+      draft({
+        text,
         html: "<div dir=ltr>Hi</div>",
         attachments: [
           {
@@ -274,10 +290,21 @@ describe("draftToOutgoing", () => {
           },
         ],
       }),
-      [quoted],
+      [],
     );
-    expect(opened.message.body).toBe("Hi\n\nOn a day, Ada wrote:\n> Lunch?");
+    expect(opened.message.body).toBe(text);
     expect(opened.message.quote).toBeUndefined();
     expect(opened.warning).toMatch(/formatting.*attachments/);
   });
+});
+
+test("finds the quote at the end of a message", () => {
+  const reply = "Yes\n\nOn Mon, Ada wrote:\n> > nested\n> Lunch?\n";
+  expect(findQuote(reply)).toEqual({ at: 5, mode: "reply" });
+  const fwd = `FYI\n\n${buildQuote({ ...original, text: "On x, Bo wrote:\n> hi" }, "forward").text}`;
+  expect(findQuote(fwd)).toEqual({ at: 5, mode: "forward" });
+  const replyToForward = `Ok\n\nOn Tue, Ada wrote:\n> ---------- Forwarded message ---------\n> From: Bo`;
+  expect(findQuote(replyToForward)?.mode).toBe("reply");
+  expect(findQuote("Note:\n> a blockquote")).toBeUndefined();
+  expect(findQuote("On Monday I wrote:\nmore text")).toBeUndefined();
 });

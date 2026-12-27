@@ -220,6 +220,8 @@ function quoteDate(iso: string): string {
   });
 }
 
+const FORWARD_RULE = "---------- Forwarded message ---------";
+
 export function buildQuote(
   original: Pick<
     MessageView,
@@ -251,7 +253,7 @@ export function buildQuote(
     ["To", original.to],
     ...(original.cc ? [["Cc", original.cc] as [string, string]] : []),
   ];
-  const rule = "---------- Forwarded message ---------";
+  const rule = FORWARD_RULE;
   return {
     text: `${rule}\n${fields.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${text}`,
     html:
@@ -270,9 +272,41 @@ export function buildQuote(
 const lf = (s: string) => s.replace(/\r\n?/g, "\n");
 
 /**
- * Turns a Gmail draft back into the message it was built from: the Markdown
- * body, and the quote `buildMime` appended, if the draft still ends with it.
- * `thread` is the draft's conversation, to find the quoted message in.
+ * Where the quote at the end of a plain-text message starts: a forwarded
+ * message, or an "On …, Ada wrote:" line followed only by "> " lines.
+ */
+export function findQuote(
+  text: string,
+): { at: number; mode: Quote["mode"] } | undefined {
+  const lines = text.split("\n");
+  const offset = (line: number) =>
+    lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0);
+  const found: { line: number; mode: Quote["mode"] }[] = [];
+
+  const rule = lines.findIndex((l) => l.trim() === FORWARD_RULE);
+  if (rule >= 0) found.push({ line: rule, mode: "forward" });
+
+  let end = lines.length;
+  while (end > 0 && /^(>|\s*$)/.test(lines[end - 1]!)) end--;
+  const quoted = lines.slice(end).some((l) => l.startsWith(">"));
+  if (quoted && lines[end - 1]?.trimEnd().endsWith("wrote:")) {
+    for (let i = end - 1; i >= Math.max(0, end - 3); i--) {
+      if (lines[i]!.startsWith("On ")) {
+        found.push({ line: i, mode: "reply" });
+        break;
+      }
+    }
+  }
+
+  const first = found.sort((a, b) => a.line - b.line)[0];
+  return first && { at: offset(first.line), mode: first.mode };
+}
+
+/**
+ * Turns a Gmail draft back into a message to edit: its text as the Markdown
+ * body and, if it ends with a quote of the message it replies to, that quote
+ * cut off and regenerated when saved. `thread` is the draft's conversation,
+ * to find the quoted message in.
  */
 export function draftToOutgoing(
   draft: DraftMessage,
@@ -284,13 +318,10 @@ export function draftToOutgoing(
   const original = draft.inReplyTo
     ? thread.find((m) => m.messageId === draft.inReplyTo && m.id !== v.id)
     : undefined;
-  for (const mode of original ? (["reply", "forward"] as const) : []) {
-    const tail = `\n\n${lf(buildQuote(original!, mode).text).trimEnd()}`;
-    if (body.endsWith(tail) || body === tail.trimStart()) {
-      body = body.slice(0, Math.max(0, body.length - tail.length));
-      quote = { messageId: original!.id, mode };
-      break;
-    }
+  const found = original && findQuote(body);
+  if (found) {
+    body = body.slice(0, found.at).trimEnd();
+    quote = { messageId: original!.id, mode: found.mode };
   }
 
   const dropped =
