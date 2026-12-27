@@ -8,7 +8,7 @@ import type {
 } from "./api-types.js";
 import { GMAIL_SCOPE } from "./auth.js";
 import type { PeopleApi } from "./contacts.js";
-import type { GmailApi, ListThreadsOptions } from "./gmail.js";
+import type { DraftMessage, GmailApi, ListThreadsOptions } from "./gmail.js";
 
 const PEOPLE = [
   "Ada Lovelace <ada@example.com>",
@@ -285,9 +285,95 @@ export const demoPeople: PeopleApi = {
   }),
 };
 
+/** Reads back the parts of a message built by `buildMime` that the demo shows. */
+function parseDemoMime(raw: string) {
+  const mime = Buffer.from(raw, "base64url").toString();
+  const head = mime.slice(0, mime.indexOf("\r\n\r\n"));
+  const headers = new Map<string, string>();
+  for (const line of head.replace(/\r\n[ \t]/g, " ").split("\r\n")) {
+    const i = line.indexOf(":");
+    headers.set(
+      line.slice(0, i).toLowerCase(),
+      line
+        .slice(i + 1)
+        .trim()
+        .replace(/=\?UTF-8\?B\?([^?]*)\?=\s*/g, (_, b: string) =>
+          Buffer.from(b, "base64").toString(),
+        ),
+    );
+  }
+  const part = (type: string) => {
+    const m = new RegExp(
+      `Content-Type: ${type}; charset="UTF-8"\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n([A-Za-z0-9+/=\\r\\n]+)`,
+    ).exec(mime);
+    return m ? Buffer.from(m[1]!, "base64").toString() : undefined;
+  };
+  return { header: (name: string) => headers.get(name) ?? "", part };
+}
+
 export class DemoGmail implements GmailApi {
-  private drafts = new Map<string, string>();
+  private drafts = new Map<string, Omit<DraftMessage, "id">>();
   private draftCount = 0;
+  private versions = 0;
+
+  constructor() {
+    for (const t of THREADS) {
+      t.messages.forEach((m, j) => {
+        if (!m.labelIds.includes("DRAFT")) return;
+        this.drafts.set(`demo-draft-${++this.draftCount}`, {
+          message: m,
+          bcc: "",
+          inReplyTo: t.messages[j - 1]?.messageId ?? "",
+        });
+      });
+    }
+  }
+
+  private unlink(message: MessageView, dropEmpty: boolean) {
+    const i = THREADS.findIndex((t) => t.id === message.threadId);
+    const thread = THREADS[i];
+    if (!thread) return;
+    thread.messages = thread.messages.filter((m) => m.id !== message.id);
+    if (dropEmpty && thread.messages.length === 0) THREADS.splice(i, 1);
+  }
+
+  private saveDraft(id: string, raw: string, threadId?: string) {
+    const old = this.drafts.get(id);
+    if (old) this.unlink(old.message, false);
+    const { header, part } = parseDemoMime(raw);
+    const wanted = threadId ?? old?.message.threadId;
+    let thread = THREADS.find((t) => t.id === wanted);
+    if (!thread) {
+      thread = { id: `demo-thread-${id}`, messages: [] };
+      THREADS.unshift(thread);
+    }
+    const messageId = `${id}-v${++this.versions}`;
+    const text = part("text/plain") ?? "";
+    const message: MessageView = {
+      id: messageId,
+      threadId: thread.id,
+      labelIds: ["DRAFT"],
+      from: ME,
+      replyTo: "",
+      to: header("to"),
+      cc: header("cc"),
+      subject: header("subject"),
+      date: new Date().toISOString(),
+      snippet: text.slice(0, 120).replace(/\s+/g, " "),
+      messageId: `<${messageId}@example.com>`,
+      references: header("references"),
+      text,
+      ...(part("text/html") ? { html: part("text/html")! } : {}),
+      attachments: [],
+    };
+    thread.messages.push(message);
+    this.drafts.set(id, {
+      message,
+      bcc: header("bcc"),
+      inReplyTo: header("in-reply-to"),
+    });
+    return { messageId };
+  }
 
   async labels(): Promise<Label[]> {
     return LABELS;
@@ -381,33 +467,40 @@ export class DemoGmail implements GmailApi {
     return label;
   }
 
-  async createDraft(raw: string) {
+  async createDraft(raw: string, threadId?: string) {
     const id = `demo-draft-${++this.draftCount}`;
-    this.drafts.set(id, raw);
     console.log(`demo: created ${id}`);
-    return { id };
+    return { id, ...this.saveDraft(id, raw, threadId) };
   }
 
-  async updateDraft(id: string, raw: string) {
+  async updateDraft(id: string, raw: string, threadId?: string) {
     if (!this.drafts.has(id)) {
       throw Object.assign(new Error("not found"), { status: 404 });
     }
-    this.drafts.set(id, raw);
     console.log(`demo: updated ${id}`);
+    return this.saveDraft(id, raw, threadId);
+  }
+
+  async findDraft(messageId: string) {
+    for (const [id, d] of this.drafts) {
+      if (d.message.id === messageId) return { id, ...d };
+    }
+    return undefined;
   }
 
   async deleteDraft(id: string) {
+    const d = this.drafts.get(id);
+    if (d) this.unlink(d.message, true);
     this.drafts.delete(id);
     console.log(`demo: deleted ${id}`);
   }
 
   async sendDraft(id: string) {
-    const raw = this.drafts.get(id);
-    if (raw === undefined) {
-      throw Object.assign(new Error("not found"), { status: 404 });
-    }
+    const d = this.drafts.get(id);
+    if (!d) throw Object.assign(new Error("not found"), { status: 404 });
+    d.message.labelIds = ["SENT"];
     this.drafts.delete(id);
-    console.log(`demo: sent ${id}:\n${Buffer.from(raw, "base64url")}`);
+    console.log(`demo: sent ${id}: ${d.message.subject}`);
   }
 }
 

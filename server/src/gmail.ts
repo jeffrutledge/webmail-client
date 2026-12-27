@@ -3,13 +3,20 @@ import type {
   Label,
   MessageView,
   Profile,
+  SavedDraft,
   ThreadDetail,
   ThreadPage,
   ThreadSummary,
 } from "./api-types.js";
-import type { GmailLabel, GmailMessage, GmailThread } from "./gmail-types.js";
+import type {
+  GmailDraft,
+  GmailLabel,
+  GmailMessage,
+  GmailThread,
+} from "./gmail-types.js";
 import {
   findPart,
+  header,
   PART_PREFIX,
   toMessageView,
   toThreadSummary,
@@ -47,6 +54,14 @@ export function isRateLimited(err: unknown): boolean {
   );
 }
 
+/** A Gmail draft, with the headers that `MessageView` leaves out. */
+export interface DraftMessage {
+  id: string;
+  message: MessageView;
+  bcc: string;
+  inReplyTo: string;
+}
+
 export interface ListThreadsOptions {
   labelId?: string;
   q?: string;
@@ -66,8 +81,15 @@ export interface GmailApi {
     max: number,
     headers: string[],
   ): Promise<Record<string, string>[]>;
-  createDraft(raw: string, threadId?: string): Promise<{ id: string }>;
-  updateDraft(id: string, raw: string, threadId?: string): Promise<void>;
+  createDraft(raw: string, threadId?: string): Promise<SavedDraft>;
+  /** Gmail gives the draft a new message each time; returns its id. */
+  updateDraft(
+    id: string,
+    raw: string,
+    threadId?: string,
+  ): Promise<{ messageId: string }>;
+  /** The draft whose current message is `messageId`. */
+  findDraft(messageId: string): Promise<DraftMessage | undefined>;
   deleteDraft(id: string): Promise<void>;
   sendDraft(id: string): Promise<void>;
   threadLabelIds(id: string): Promise<string[]>;
@@ -320,22 +342,55 @@ export class Gmail implements GmailApi {
   async createDraft(raw: string, threadId?: string) {
     const res =
       raw.length > UPLOAD_THRESHOLD
-        ? await this.upload<{ id: string }>("POST", "/drafts", raw, {
+        ? await this.upload<GmailDraft>("POST", "/drafts", raw, {
             message: { threadId },
           })
-        : await this.call<{ id: string }>("POST", "/drafts", {
+        : await this.call<GmailDraft>("POST", "/drafts", {
             message: { raw, threadId },
           });
-    return { id: res.id };
+    return { id: res.id, messageId: res.message.id };
   }
 
   async updateDraft(id: string, raw: string, threadId?: string) {
     const path = `/drafts/${encodeURIComponent(id)}`;
-    if (raw.length > UPLOAD_THRESHOLD) {
-      await this.upload("PUT", path, raw, { id, message: { threadId } });
-    } else {
-      await this.call("PUT", path, { message: { raw, threadId } });
-    }
+    const res =
+      raw.length > UPLOAD_THRESHOLD
+        ? await this.upload<GmailDraft>("PUT", path, raw, {
+            id,
+            message: { threadId },
+          })
+        : await this.call<GmailDraft>("PUT", path, {
+            message: { raw, threadId },
+          });
+    return { messageId: res.message.id };
+  }
+
+  async findDraft(messageId: string) {
+    let pageToken: string | undefined;
+    do {
+      const res = await this.get<{
+        drafts?: GmailDraft[];
+        nextPageToken?: string;
+      }>("/drafts", [
+        ["maxResults", "500"],
+        ["pageToken", pageToken],
+      ]);
+      const hit = res.drafts?.find((d) => d.message.id === messageId);
+      if (hit) {
+        const d = await this.get<GmailDraft>(
+          `/drafts/${encodeURIComponent(hit.id)}`,
+          [["format", "full"]],
+        );
+        return {
+          id: d.id,
+          message: toMessageView(d.message),
+          bcc: header(d.message.payload, "Bcc"),
+          inReplyTo: header(d.message.payload, "In-Reply-To"),
+        };
+      }
+      pageToken = res.nextPageToken;
+    } while (pageToken);
+    return undefined;
   }
 
   async deleteDraft(id: string) {

@@ -8,6 +8,7 @@ import type { Quote } from "./api-types.js";
 import {
   buildMime,
   buildQuote,
+  draftToOutgoing,
   encodeRaw,
   parseOutgoing,
   type QuoteMaterial,
@@ -273,8 +274,9 @@ export function createApp({
   composeRoutes.put("/drafts/:id", async (c) => {
     const o = await outgoing(c);
     if ("error" in o) return c.json({ error: o.error }, 400);
-    await gmail.updateDraft(c.req.param("id"), o.raw, o.msg.threadId);
-    return c.body(null, 204);
+    return c.json(
+      await gmail.updateDraft(c.req.param("id"), o.raw, o.msg.threadId),
+    );
   });
   composeRoutes.delete("/drafts/:id", async (c) => {
     await gmail.deleteDraft(c.req.param("id"));
@@ -306,6 +308,18 @@ export function createApp({
     if (!result) return c.json({ error: "Already sent" }, 404);
     if (result !== "sent") return c.json(result, 502);
     return c.body(null, 204);
+  });
+
+  api.get("/messages/:id/draft", async (c) => {
+    const draft = await gmail.findDraft(c.req.param("id"));
+    if (!draft) return c.json({ error: "Draft not found" }, 404);
+    if (await outbox.hasDraft(draft.id)) {
+      return c.json({ error: "This draft is waiting to send" }, 409);
+    }
+    const thread = draft.inReplyTo
+      ? (await gmail.getThread(draft.message.threadId)).messages
+      : [];
+    return c.json({ draftId: draft.id, ...draftToOutgoing(draft, thread) });
   });
 
   api.get("/threads", async (c) => {

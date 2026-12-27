@@ -1,7 +1,9 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
+import type { MessageView } from "./api-types.js";
 import {
   buildMime,
   buildQuote,
+  draftToOutgoing,
   encodeHeaderText,
   htmlBody,
   htmlToText,
@@ -194,4 +196,88 @@ test("nests related and mixed parts for quoted attachments", () => {
   ];
   const positions = order.map((m) => mime.indexOf(m));
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
+});
+
+describe("draftToOutgoing", () => {
+  const quoted: MessageView = {
+    ...original,
+    id: "m1",
+    threadId: "t1",
+    labelIds: [],
+    replyTo: "",
+    snippet: "",
+    messageId: "<m1@example.com>",
+    references: "",
+    text: "Lunch?",
+    attachments: [],
+  };
+  const draft = (message: Partial<MessageView>) => ({
+    id: "d1",
+    bcc: "eve@example.com",
+    inReplyTo: "<m1@example.com>",
+    message: {
+      ...quoted,
+      id: "m2",
+      labelIds: ["DRAFT"],
+      from: "me@example.com",
+      to: "Ada <ada@example.com>",
+      cc: "",
+      subject: "Re: Plans",
+      references: "<m1@example.com>",
+      ...message,
+    },
+  });
+
+  test("recovers the Markdown body and the quote", () => {
+    for (const mode of ["reply", "forward"] as const) {
+      const q = buildQuote(quoted, mode);
+      const body = "**Yes**\n\nSee you";
+      const opened = draftToOutgoing(
+        draft({
+          text: `${body}\n\n${q.text}`.replace(/\n/g, "\r\n"),
+          html: markdownToHtml(body) + q.html,
+        }),
+        [quoted],
+      );
+      expect(opened).toEqual({
+        message: {
+          to: "Ada <ada@example.com>",
+          cc: "",
+          bcc: "eve@example.com",
+          subject: "Re: Plans",
+          body,
+          threadId: "t1",
+          inReplyTo: "<m1@example.com>",
+          references: "<m1@example.com>",
+          quote: { messageId: "m1", mode },
+        },
+      });
+    }
+    const empty = draftToOutgoing(
+      draft({ text: `\n\n${buildQuote(quoted, "reply").text}` }),
+      [quoted],
+    );
+    expect(empty.message).toMatchObject({ body: "", quote: { mode: "reply" } });
+  });
+
+  test("keeps an edited quote in the body and warns about other drafts", () => {
+    const opened = draftToOutgoing(
+      draft({
+        text: "Hi\n\nOn a day, Ada wrote:\n> Lunch?",
+        html: "<div dir=ltr>Hi</div>",
+        attachments: [
+          {
+            filename: "a.pdf",
+            mimeType: "application/pdf",
+            size: 1,
+            attachmentId: "a",
+          },
+        ],
+      }),
+      [quoted],
+    );
+    expect(opened.message.body).toBe("Hi\n\nOn a day, Ada wrote:\n> Lunch?");
+    expect(opened.message.quote).toBeUndefined();
+    expect(opened.warning).toMatch(/formatting.*attachments/);
+  });
 });

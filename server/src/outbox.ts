@@ -53,6 +53,10 @@ export class Outbox {
     return this.view(q);
   }
 
+  async hasDraft(draftId: string): Promise<boolean> {
+    return (await this.queued()).some((q) => q.draftId === draftId);
+  }
+
   /** Takes a queued or failed send off the queue; its draft stays in Gmail. */
   async cancel(id: string): Promise<QueuedSend | "sending" | undefined> {
     if (this.sending.has(id)) return "sending";

@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { marked } from "marked";
 import { formatAddress, parseAddress, splitAddressList } from "./addresses.js";
-import type { MessageView, OutgoingMessage, Quote } from "./api-types.js";
+import type {
+  MessageView,
+  OpenedDraft,
+  OutgoingMessage,
+  Quote,
+} from "./api-types.js";
+import type { DraftMessage } from "./gmail.js";
 
 const MAX_BODY = 1_000_000;
 
@@ -92,6 +98,8 @@ const STYLED_TAG = new RegExp(
   "g",
 );
 
+const BODY_OPEN = `<div style="font-family: ${FONT}; font-size: 14px; line-height: 1.5; color: #1f1f1f">`;
+
 export function markdownToHtml(markdown: string): string {
   const html = (
     marked.parse(markdown, { async: false, gfm: true, breaks: true }) as string
@@ -103,7 +111,7 @@ export function markdownToHtml(markdown: string): string {
     .replace(STYLED_TAG, (m, tag: string, attrs: string) =>
       /\sstyle=/.test(attrs) ? m : `<${tag} style="${STYLES[tag]}"${attrs}>`,
     );
-  return `<div style="font-family: ${FONT}; font-size: 14px; line-height: 1.5; color: #1f1f1f">${html}</div>`;
+  return `${BODY_OPEN}${html}</div>`;
 }
 
 /** RFC 2047 encoded words, split so no word exceeds 75 characters. */
@@ -256,6 +264,58 @@ export function buildQuote(
         .join("<br>") +
       `</div><br>${html}</div>`,
     attachments,
+  };
+}
+
+const lf = (s: string) => s.replace(/\r\n?/g, "\n");
+
+/**
+ * Turns a Gmail draft back into the message it was built from: the Markdown
+ * body, and the quote `buildMime` appended, if the draft still ends with it.
+ * `thread` is the draft's conversation, to find the quoted message in.
+ */
+export function draftToOutgoing(
+  draft: DraftMessage,
+  thread: MessageView[],
+): Omit<OpenedDraft, "draftId"> {
+  const v = draft.message;
+  let body = lf(v.text ?? htmlToText(v.html ?? "")).trimEnd();
+  let quote: Quote | undefined;
+  const original = draft.inReplyTo
+    ? thread.find((m) => m.messageId === draft.inReplyTo && m.id !== v.id)
+    : undefined;
+  for (const mode of original ? (["reply", "forward"] as const) : []) {
+    const tail = `\n\n${lf(buildQuote(original!, mode).text).trimEnd()}`;
+    if (body.endsWith(tail) || body === tail.trimStart()) {
+      body = body.slice(0, Math.max(0, body.length - tail.length));
+      quote = { messageId: original!.id, mode };
+      break;
+    }
+  }
+
+  const dropped =
+    quote?.mode === "forward"
+      ? 0
+      : v.attachments.filter((a) => !(quote && a.contentId)).length;
+  const warnings = [
+    ...(v.html && !v.html.startsWith(BODY_OPEN)
+      ? ["Saving replaces this draft's formatting with your Markdown"]
+      : []),
+    ...(dropped ? ["Saving drops this draft's attachments"] : []),
+  ];
+  return {
+    message: {
+      to: v.to,
+      cc: v.cc,
+      bcc: draft.bcc,
+      subject: v.subject,
+      body,
+      threadId: v.threadId,
+      ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}),
+      ...(v.references ? { references: v.references } : {}),
+      ...(quote ? { quote } : {}),
+    },
+    ...(warnings.length ? { warning: warnings.join(". ") } : {}),
   };
 }
 

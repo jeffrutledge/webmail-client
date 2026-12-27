@@ -62,8 +62,9 @@ beforeEach(async () => {
       profile: vi.fn(async () => ({ email: "me@example.com" })),
       attachment: vi.fn(async () => new Uint8Array()),
       messageHeaders: vi.fn(async () => []),
-      createDraft: vi.fn(async () => ({ id: "d1" })),
-      updateDraft: vi.fn(async () => {}),
+      createDraft: vi.fn(async () => ({ id: "d1", messageId: "dm1" })),
+      updateDraft: vi.fn(async () => ({ messageId: "dm2" })),
+      findDraft: vi.fn(async () => undefined),
       deleteDraft: vi.fn(async () => {}),
       sendDraft: vi.fn(async () => {}),
       threadLabelIds: vi.fn(async () => ["INBOX", "Label_1"]),
@@ -325,13 +326,13 @@ test("drafts and send build a MIME message for Gmail", async () => {
     headers,
     body: JSON.stringify(message),
   });
-  expect(await created.json()).toEqual({ id: "d1" });
+  expect(await created.json()).toEqual({ id: "d1", messageId: "dm1" });
   const partial = await req("/api/drafts/d1", {
     method: "PUT",
     headers,
     body: JSON.stringify({ ...message, to: "ad" }),
   });
-  expect(partial.status).toBe(204);
+  expect(await partial.json()).toEqual({ messageId: "dm2" });
   const raw = vi.mocked(deps.gmail.createDraft).mock.calls[0]![0];
   expect(decode(raw)).toContain("To: Ada <ada@example.com>");
 
@@ -419,6 +420,44 @@ test("queued sends can be listed, stopped and sent at once", async () => {
     (await req(`/api/outbox/${second}/send`, { method: "POST", headers }))
       .status,
   ).toBe(404);
+});
+
+test("opens a Gmail draft for editing, unless it is waiting to send", async () => {
+  const { session } = await login();
+  const headers = {
+    cookie: `session=${session}`,
+    origin: `http://${HOST}`,
+    "content-type": "application/json",
+  };
+  expect((await req("/api/messages/x/draft", { headers })).status).toBe(404);
+
+  const original = await deps.gmail.getMessage("m1");
+  vi.mocked(deps.gmail.findDraft).mockResolvedValue({
+    id: "d1",
+    bcc: "",
+    inReplyTo: "",
+    message: {
+      ...original,
+      id: "dm1",
+      html: undefined,
+      text: "Draft text",
+      attachments: [],
+    },
+  });
+  const opened = await req("/api/messages/dm1/draft", { headers });
+  expect(await opened.json()).toEqual({
+    draftId: "d1",
+    message: expect.objectContaining({ body: "Draft text", threadId: "t1" }),
+  });
+  expect(deps.gmail.findDraft).toHaveBeenCalledWith("dm1");
+
+  await req("/api/send", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ to: "ada@example.com", body: "x", draftId: "d1" }),
+  });
+  const queued = await req("/api/messages/dm1/draft", { headers });
+  expect(queued.status).toBe(409);
 });
 
 test("send rejects invalid recipients and cross-origin requests", async () => {

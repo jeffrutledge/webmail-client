@@ -21,6 +21,11 @@ export interface GmailMessage {
   payload?: GmailPart;
 }
 
+export interface GmailDraft {
+  id: string;
+  message: GmailMessage;
+}
+
 export interface GmailThread {
   id: string;
   snippet?: string;

@@ -90,6 +90,18 @@ export interface CancelledSend {
   message: OutgoingMessage;
 }
 
+/** A draft from Gmail, to edit again. */
+export interface OpenedDraft extends CancelledSend {
+  /** What saving it would lose, if it wasn't written here. */
+  warning?: string;
+}
+
+export interface SavedDraft {
+  id: string;
+  /** The Gmail message the draft is now. */
+  messageId: string;
+}
+
 export interface Profile {
   email: string;
 }
