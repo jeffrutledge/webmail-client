@@ -60,6 +60,7 @@ The list on the left holds your conversations; the selected one opens up to show
 | `r` / `a` / `f`     | Reply / reply all / forward                                        |
 | `x`                 | Select / unselect a conversation (`Esc` clears)                    |
 | `e`                 | Archive (the selection, if any)                                    |
+| `R`                 | Refresh (also every minute and when the tab regains focus)         |
 | `I` / `U`           | Mark read / unread (focusing a message marks it read)              |
 | `L`                 | Edit labels                                                        |
 | `u` / `z`           | Undo: archive, labels, read / unread, or stop a send               |

@@ -28,6 +28,7 @@ import {
   mergeLabelEdit,
   pickableLabels,
 } from "./labels.ts";
+import { mergeRefresh } from "./refresh.ts";
 import { replyInit, type ReplyMode } from "./reply.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
 import { applyDelta, labelDelta, restoreThread } from "./undo.ts";
@@ -104,6 +105,7 @@ const HELP: [string, string][] = [
   ["h / l", "Focus the list / the message"],
   ["gg / G", "First / last conversation"],
   ["c", "Compose"],
+  ["R", "Refresh (also every minute and when the tab regains focus)"],
   ["r / a / f", "Reply / reply all / forward"],
   ["x", "Select / unselect conversation (Esc clears)"],
   ["e", "Archive (the selection, if any)"],
@@ -219,6 +221,7 @@ export function App() {
 
   const viewRef = useRef(view);
   viewRef.current = view;
+  const lastThreadsRefresh = useRef(0);
   useEffect(() => {
     let current = true;
     setLoadingThreads(true);
@@ -230,6 +233,7 @@ export function App() {
       .threads(viewQuery(view))
       .then((page) => {
         if (!current) return;
+        lastThreadsRefresh.current = Date.now();
         setThreads(page.threads);
         setNextPageToken(page.nextPageToken);
         setAuth("in");
@@ -345,6 +349,8 @@ export function App() {
     threadIdx,
     messageIdx,
     labels,
+    nextPageToken: undefined as string | undefined,
+    loadingThreads: true,
     themedMessages: true,
     checked: new Set<string>(),
     help: false,
@@ -364,6 +370,8 @@ export function App() {
     threadIdx,
     messageIdx,
     labels,
+    nextPageToken,
+    loadingThreads,
     themedMessages,
     checked,
     help,
@@ -471,6 +479,79 @@ export function App() {
   useEffect(() => {
     if (auth === "in") refreshOutbox();
   }, [auth, refreshOutbox]);
+
+  const refreshingThreads = useRef(false);
+  /** Reloads the current view's first page, keeping the selected conversation. */
+  const refreshThreads = useCallback(
+    (manual: boolean) => {
+      if (refreshingThreads.current || live.current.loadingThreads) return;
+      if (!manual && Date.now() - lastThreadsRefresh.current < 30_000) return;
+      refreshingThreads.current = true;
+      lastThreadsRefresh.current = Date.now();
+      const forView = viewRef.current;
+      api
+        .threads(viewQuery(forView))
+        .then((page) => {
+          if (viewRef.current !== forView) return;
+          const { threads, threadIdx, nextPageToken } = live.current;
+          const selected = threads[threadIdx]?.id;
+          const result = mergeRefresh(threads, nextPageToken, page);
+          const idx = result.threads.findIndex((t) => t.id === selected);
+          setThreads(result.threads);
+          setNextPageToken(result.nextPageToken);
+          setThreadIdx(
+            idx >= 0
+              ? idx
+              : clamp(threadIdx, 0, Math.max(0, result.threads.length - 1)),
+          );
+          if (result.changed.length > 0) {
+            setDetails((prev) => {
+              const next = { ...prev };
+              for (const id of result.changed) {
+                if (id !== selected) delete next[id];
+              }
+              return next;
+            });
+          }
+          if (selected && result.changed.includes(selected)) {
+            api
+              .thread(selected)
+              .then((d) => setDetails((prev) => ({ ...prev, [selected]: d })))
+              .catch(fail);
+          }
+          if (manual) {
+            const n = result.added;
+            setNotice(
+              n === 0
+                ? "No new conversations"
+                : n === 1
+                  ? "1 new conversation"
+                  : `${n} new conversations`,
+            );
+          }
+        })
+        .catch((err: unknown) => {
+          if (manual || err instanceof AuthError) fail(err);
+        })
+        .finally(() => (refreshingThreads.current = false));
+    },
+    [fail],
+  );
+
+  useEffect(() => {
+    if (auth !== "in") return;
+    const onFocus = () => {
+      if (document.visibilityState === "visible") refreshThreads(false);
+    };
+    const timer = setInterval(onFocus, 60_000);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [auth, refreshThreads]);
 
   const waiting = outbox.some((e) => !e.error);
   useEffect(() => {
@@ -786,6 +867,7 @@ export function App() {
       },
       x: toggleChecked,
       c: () => setCompose({}),
+      R: () => refreshThreads(true),
       r: () => reply("reply"),
       a: () => reply("replyAll"),
       f: () => reply("forward"),
@@ -812,7 +894,7 @@ export function App() {
       ga: () => setView({ kind: "all" }),
     });
     return { sequencer, actions };
-  }, [fail, applyLabels, markRead, pushUndo, undo, stopSend]);
+  }, [fail, applyLabels, markRead, pushUndo, undo, stopSend, refreshThreads]);
 
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
