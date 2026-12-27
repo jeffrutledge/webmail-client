@@ -9,6 +9,7 @@ import type {
   SavedDraft,
   ThreadDetail,
   ThreadPage,
+  Upload,
 } from "./types.ts";
 
 export class AuthError extends Error {}
@@ -22,15 +23,20 @@ async function request<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    ...(body === undefined
-      ? {}
-      : {
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-  });
+  return parse<T>(
+    await fetch(path, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+    }),
+  );
+}
+
+async function parse<T>(res: Response): Promise<T> {
   if (res.status === 401) throw new AuthError();
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -100,5 +106,15 @@ export const api = {
     request<CancelledSend>("DELETE", `/api/outbox/${encodeURIComponent(id)}`),
   sendNow: (id: string) =>
     request<void>("POST", `/api/outbox/${encodeURIComponent(id)}/send`),
+  upload: async (file: File) =>
+    parse<Upload>(
+      await fetch(`/api/uploads?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: {
+          "content-type": file.type || "application/octet-stream",
+        },
+        body: file,
+      }),
+    ),
   logout: () => fetch("/auth/logout", { method: "POST" }),
 };

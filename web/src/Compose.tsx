@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { AddressInput } from "./AddressInput.tsx";
 import { api, AuthError } from "./api.ts";
+import { formatSize } from "./attachments.ts";
 import { Editor, type EditorCommands } from "./Editor.tsx";
-import type { Contact, OutboxEntry, OutgoingMessage } from "./types.ts";
+import type { Contact, OutboxEntry, OutgoingMessage, Upload } from "./types.ts";
 
 export type ComposeInit = Partial<OutgoingMessage> & {
   /** Describes the quoted message, e.g. "Quoting Ada". */
@@ -26,12 +27,17 @@ interface Props {
 }
 
 const AUTOSAVE_MS = 2000;
+/** Gmail's limit on a message's attachments. */
+const MAX_ATTACHMENTS_SIZE = 25 * 1024 * 1024;
 
 const errorText = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
 const isBlank = (m: OutgoingMessage) =>
-  ![m.to, m.cc, m.bcc, m.subject, m.body].some((s) => s.trim());
+  ![m.to, m.cc, m.bcc, m.subject, m.body].some((s) => s.trim()) &&
+  !m.attachments?.length;
+
+let uploadCount = 0;
 
 export function Compose({
   init,
@@ -48,6 +54,12 @@ export function Compose({
   const [keepQuote, setKeepQuote] = useState(true);
   const [status, setStatus] = useState(init.warning);
   const [busy, setBusy] = useState(false);
+  const [attachments, setAttachments] = useState<Upload[]>(
+    init.attachments ?? [],
+  );
+  const [uploading, setUploading] = useState<{ key: number; name: string }[]>(
+    [],
+  );
 
   const fields = useRef({ to, cc, bcc, subject });
   fields.current = { to, cc, bcc, subject };
@@ -61,6 +73,9 @@ export function Compose({
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const done = useRef(false);
+  const files = useRef(attachments);
+  files.current = attachments;
+  const picker = useRef<HTMLInputElement>(null);
 
   const message = (): OutgoingMessage => ({
     ...fields.current,
@@ -69,6 +84,7 @@ export function Compose({
     ...(init.inReplyTo ? { inReplyTo: init.inReplyTo } : {}),
     ...(init.references ? { references: init.references } : {}),
     ...(quote.current ? { quote: quote.current } : {}),
+    ...(files.current.length ? { attachments: files.current } : {}),
   });
 
   const report = (prefix: string) => (err: unknown) => {
@@ -113,6 +129,37 @@ export function Compose({
     );
   };
 
+  const setFiles = (next: Upload[]) => {
+    files.current = next;
+    setAttachments(next);
+    changed();
+  };
+
+  const addFiles = (list: File[]) => {
+    if (done.current) return;
+    let total = files.current.reduce((n, a) => n + a.size, 0);
+    for (const file of list) {
+      if (total + file.size > MAX_ATTACHMENTS_SIZE) {
+        setStatus(
+          `Can't attach ${file.name}: attachments are limited to 25 MB`,
+        );
+        continue;
+      }
+      total += file.size;
+      const key = ++uploadCount;
+      setUploading((u) => [...u, { key, name: file.name }]);
+      api
+        .upload(file)
+        .then((upload) => {
+          if (!done.current) setFiles([...files.current, upload]);
+        })
+        .catch(report(`Couldn't attach ${file.name}`))
+        .finally(() => setUploading((u) => u.filter((x) => x.key !== key)));
+    }
+  };
+
+  const attach = () => picker.current?.click();
+
   const finish = (notice?: string, keep = true) => {
     done.current = true;
     clearTimeout(timer.current);
@@ -121,6 +168,10 @@ export function Compose({
 
   const send = async () => {
     if (busy || done.current) return;
+    if (uploading.length > 0) {
+      setStatus("Wait for the attachments to upload");
+      return;
+    }
     setBusy(true);
     setStatus("Sending…");
     clearTimeout(timer.current);
@@ -163,6 +214,7 @@ export function Compose({
     save: () => void save().catch(report("Save failed")),
     quit: (force) => void (force ? discard() : close()),
     saveAndQuit: () => void close(),
+    attach,
   };
 
   useEffect(() => {
@@ -201,6 +253,15 @@ export function Compose({
           e.preventDefault();
           void close();
         }
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDropCapture={(e) => {
+        if (e.dataTransfer.files.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        addFiles([...e.dataTransfer.files]);
       }}
     >
       <header className="compose-header">
@@ -255,6 +316,31 @@ export function Compose({
           </button>
         </div>
       )}
+      {(attachments.length > 0 || uploading.length > 0) && (
+        <ul className="compose-attachments">
+          {attachments.map((a) => (
+            <li key={a.id}>
+              <span className="name">📎 {a.filename || "attachment"}</span>
+              <span className="size">{formatSize(a.size)}</span>
+              <button
+                type="button"
+                title="Remove"
+                aria-label={`Remove ${a.filename || "attachment"}`}
+                onClick={() =>
+                  setFiles(files.current.filter((x) => x.id !== a.id))
+                }
+              >
+                ×
+              </button>
+            </li>
+          ))}
+          {uploading.map((u) => (
+            <li key={u.key} className="uploading">
+              Uploading {u.name}…
+            </li>
+          ))}
+        </ul>
+      )}
       <Editor
         initialDoc={body.current}
         onChange={(doc) => {
@@ -276,6 +362,19 @@ export function Compose({
         >
           Send <kbd>Ctrl-Enter</kbd>
         </button>
+        <button type="button" onClick={attach}>
+          Attach <kbd>{"\\a"}</kbd>
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            addFiles([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
         <span className="compose-status">{status}</span>
         <span className="hint">
           <kbd>:w</kbd> save · <kbd>:q</kbd>/<kbd>ZZ</kbd> close ·{" "}

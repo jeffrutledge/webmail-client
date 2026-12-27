@@ -658,6 +658,41 @@ mark {
   font-size: 13px;
 }
 
+.compose-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  list-style: none;
+  font-size: 13px;
+}
+
+.compose-attachments li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.compose-attachments .size,
+.compose-attachments .uploading {
+  color: var(--muted);
+}
+
+.compose-attachments .uploading {
+  padding-right: 8px;
+}
+
+.compose .compose-attachments button {
+  padding: 0 6px;
+  border: none;
+  line-height: 1.2;
+}
+
 .compose .compose-quote button {
   padding: 0 10px;
   font-size: 12px;

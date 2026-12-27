@@ -19,6 +19,8 @@ export interface EditorCommands {
   quit: (force: boolean) => void;
   /** `:wq`, `:x`, `ZZ` */
   saveAndQuit: () => void;
+  /** `:attach`, `\a` */
+  attach?: () => void;
 }
 
 let active: EditorCommands | undefined;
@@ -34,6 +36,8 @@ function defineExCommands() {
   Vim.defineEx("wq", "wq", () => active?.saveAndQuit());
   Vim.defineEx("xit", "x", () => active?.saveAndQuit());
   Vim.map("ZZ", ":x<CR>", "normal");
+  Vim.defineEx("attach", "att", () => active?.attach?.());
+  Vim.map("\\a", ":attach<CR>", "normal");
 }
 
 const theme = EditorView.theme({
@@ -128,6 +132,7 @@ export function Editor({
       save: () => commandsRef.current.save(),
       quit: (force) => commandsRef.current.quit(force),
       saveAndQuit: () => commandsRef.current.saveAndQuit(),
+      attach: () => commandsRef.current.attach?.(),
     };
     active = proxy;
     const editor = new EditorView({
