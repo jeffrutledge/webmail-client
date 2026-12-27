@@ -219,8 +219,8 @@ export function LabelEditor({
           <span className="compose-status">{status}</span>
           <span className="hint">
             <kbd>Enter</kbd> new label · <kbd>Ctrl-j</kbd>/<kbd>Ctrl-k</kbd>{" "}
-            complete · <kbd>Esc</kbd> in normal mode saves · <kbd>:q!</kbd>{" "}
-            cancels
+            complete · <kbd>Esc</kbd>/<kbd>ZZ</kbd> in normal mode saves ·{" "}
+            <kbd>:q!</kbd> cancels
           </span>
         </footer>
       </div>

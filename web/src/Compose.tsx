@@ -265,7 +265,8 @@ export function Compose({
           </button>
           <span className="compose-status">{status}</span>
           <span className="hint">
-            <kbd>:w</kbd> save · <kbd>:q</kbd> close · <kbd>:q!</kbd> discard
+            <kbd>:w</kbd> save · <kbd>:q</kbd>/<kbd>ZZ</kbd> close ·{" "}
+            <kbd>:q!</kbd> discard
           </span>
         </footer>
       </div>

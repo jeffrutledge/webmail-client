@@ -17,7 +17,7 @@ export interface EditorCommands {
   save: () => void;
   /** `:q`, or `:q!` with force */
   quit: (force: boolean) => void;
-  /** `:wq`, `:x` */
+  /** `:wq`, `:x`, `ZZ` */
   saveAndQuit: () => void;
 }
 
@@ -33,6 +33,7 @@ function defineExCommands() {
   );
   Vim.defineEx("wq", "wq", () => active?.saveAndQuit());
   Vim.defineEx("xit", "x", () => active?.saveAndQuit());
+  Vim.map("ZZ", ":x<CR>", "normal");
 }
 
 const theme = EditorView.theme({

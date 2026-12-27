@@ -68,7 +68,7 @@ The list on the left holds your conversations; the selected one opens up to show
 | `\t`                | Theme colors in messages on / off                                  |
 | `?`                 | Help                                                               |
 
-In the compose and label editors you are in vim. `:w` saves, `:q` closes and `:q!` discards. `Ctrl-Enter` sends.
+In the compose and label editors you are in vim. `:w` saves, `:q` / `ZZ` close and `:q!` discards. `Ctrl-Enter` sends.
 
 </details>
 
