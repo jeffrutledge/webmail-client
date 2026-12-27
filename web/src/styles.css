@@ -540,6 +540,19 @@ mark {
   overflow: hidden;
 }
 
+.compose.inline {
+  flex: 1;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.msg-row .draft {
+  color: var(--error-bg);
+}
+
 .compose-header {
   display: flex;
   justify-content: space-between;

@@ -2,9 +2,11 @@ import type {
   CancelledSend,
   Contact,
   Label,
+  OpenedDraft,
   OutboxEntry,
   OutgoingMessage,
   Profile,
+  SavedDraft,
   ThreadDetail,
   ThreadPage,
 } from "./types.ts";
@@ -69,9 +71,14 @@ export const api = {
   contacts: () => getJson<Contact[]>("/api/contacts"),
   profile: () => getJson<Profile>("/api/profile"),
   createDraft: (msg: OutgoingMessage) =>
-    request<{ id: string }>("POST", "/api/drafts", msg),
+    request<SavedDraft>("POST", "/api/drafts", msg),
   updateDraft: (id: string, msg: OutgoingMessage) =>
-    request<void>("PUT", draftPath(id), msg),
+    request<{ messageId: string }>("PUT", draftPath(id), msg),
+  openDraft: (messageId: string) =>
+    request<OpenedDraft>(
+      "GET",
+      `/api/messages/${encodeURIComponent(messageId)}/draft`,
+    ),
   deleteDraft: (id: string) => request<void>("DELETE", draftPath(id)),
   setThreadLabels: (id: string, names: string[]) =>
     request<{ labelIds: string[]; created: Label[] }>(

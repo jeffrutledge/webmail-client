@@ -12,6 +12,16 @@ export type ReplyMode = "reply" | "replyAll" | "forward";
 const prefixed = (subject: string, prefix: string, already: RegExp) =>
   already.test(subject) ? subject : `${prefix} ${subject}`;
 
+/** Describes a quote of `m` for the compose window, e.g. "Quoting Ada". */
+export function quoteContext(m: MessageView, mode: "reply" | "forward") {
+  const attached = m.attachments.filter((a) => !a.contentId).length;
+  return mode === "forward"
+    ? `Forwarding “${m.subject || "(no subject)"}”${
+        attached ? ` with ${attached} attachment(s)` : ""
+      }`
+    : `Quoting ${displayName(m.from)}`;
+}
+
 export function replyInit(
   m: MessageView,
   mode: ReplyMode,
@@ -58,12 +68,6 @@ export function replyInit(
         }
       : {}),
     quote: { messageId: m.id, mode: forward ? "forward" : "reply" },
-    context: forward
-      ? `Forwarding “${m.subject || "(no subject)"}”${
-          m.attachments.some((a) => !a.contentId)
-            ? ` with ${m.attachments.filter((a) => !a.contentId).length} attachment(s)`
-            : ""
-        }`
-      : `Quoting ${displayName(m.from)}`,
+    context: quoteContext(m, forward ? "forward" : "reply"),
   };
 }

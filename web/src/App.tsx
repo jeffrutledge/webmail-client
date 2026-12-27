@@ -29,7 +29,7 @@ import {
   pickableLabels,
 } from "./labels.ts";
 import { mergeRefresh } from "./refresh.ts";
-import { replyInit, type ReplyMode } from "./reply.ts";
+import { quoteContext, replyInit, type ReplyMode } from "./reply.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
 import { applyDelta, labelDelta, restoreThread } from "./undo.ts";
 import type {
@@ -70,6 +70,14 @@ interface LabelUndo {
   /** Each thread as it was, where it was listed, and its labels after. */
   changes: { thread: ThreadSummary; index: number; after: string[] }[];
 }
+/** A reply or draft being edited in the message pane. */
+interface InlineCompose {
+  init: ComposeInit;
+  threadId: string;
+  /** The draft message it was opened from, if any. */
+  replaces?: string;
+}
+
 type UndoEntry = LabelUndo | { kind: "send"; id: string };
 
 const UNDO_DEPTH = 50;
@@ -106,7 +114,8 @@ const HELP: [string, string][] = [
   ["gg / G", "First / last conversation"],
   ["c", "Compose"],
   ["R", "Refresh (also every minute and when the tab regains focus)"],
-  ["r / a / f", "Reply / reply all / forward"],
+  ["Enter", "Open the message; on a draft, edit it"],
+  ["r / a / f", "Reply / reply all / forward, in the conversation"],
   ["x", "Select / unselect conversation (Esc clears)"],
   ["e", "Archive (the selection, if any)"],
   ["u / z", "Undo: archive, labels, read / unread, or stop a send"],
@@ -156,6 +165,7 @@ export function App() {
   const [labelPicker, setLabelPicker] = useState(false);
   const [search, setSearch] = useState<string>();
   const [compose, setCompose] = useState<ComposeInit>();
+  const [inline, setInline] = useState<InlineCompose>();
   const [labelEdit, setLabelEdit] = useState<LabelEdit>();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [me, setMe] = useState("");
@@ -200,9 +210,8 @@ export function App() {
 
   const contactsLoaded = useRef(false);
   useEffect(() => {
-    if (auth !== "in" || compose === undefined || contactsLoaded.current) {
-      return;
-    }
+    const composing = compose !== undefined || inline !== undefined;
+    if (auth !== "in" || !composing || contactsLoaded.current) return;
     contactsLoaded.current = true;
     api
       .contacts()
@@ -211,7 +220,7 @@ export function App() {
         contactsLoaded.current = false;
         if (err instanceof AuthError) setAuth("out");
       });
-  }, [auth, compose]);
+  }, [auth, compose, inline]);
 
   useEffect(() => {
     if (!notice) return;
@@ -355,6 +364,7 @@ export function App() {
     checked: new Set<string>(),
     help: false,
     outbox: [] as OutboxEntry[],
+    inline: undefined as InlineCompose | undefined,
     composing: false,
     modal: false,
   });
@@ -376,11 +386,13 @@ export function App() {
     checked,
     help,
     outbox,
-    composing: compose !== undefined,
+    inline,
+    composing: compose !== undefined || inline !== undefined,
     modal:
       labelPicker ||
       search !== undefined ||
       compose !== undefined ||
+      inline !== undefined ||
       labelEdit !== undefined,
   };
   const pickable = useMemo(() => pickableLabels(labels), [labels]);
@@ -455,6 +467,25 @@ export function App() {
     });
   }, []);
 
+  /** Fetches a conversation again, selecting `select` if it's the open one. */
+  const reloadThread = useCallback(
+    (threadId: string, select?: string) => {
+      api
+        .thread(threadId)
+        .then((d) => {
+          setDetails((prev) => ({ ...prev, [threadId]: d }));
+          const { threads, threadIdx } = live.current;
+          if (threads[threadIdx]?.id !== threadId) return;
+          const i = select ? d.messages.findIndex((m) => m.id === select) : -1;
+          setMessageIdx((prev) =>
+            i >= 0 ? i : clamp(prev, 0, Math.max(0, d.messages.length - 1)),
+          );
+        })
+        .catch(fail);
+    },
+    [fail],
+  );
+
   const stopping = useRef(new Set<string>());
   const refreshing = useRef(false);
   const refreshOutbox = useCallback(() => {
@@ -469,12 +500,20 @@ export function App() {
         ).length;
         if (sent > 0) {
           setNotice(sent === 1 ? "Message sent" : `${sent} messages sent`);
+          const { threads, threadIdx, inline } = live.current;
+          const keep = [threads[threadIdx]?.id, inline?.threadId];
+          setDetails((prev) =>
+            Object.fromEntries(
+              Object.entries(prev).filter(([id]) => keep.includes(id)),
+            ),
+          );
+          if (keep[0] && keep[0] !== keep[1]) reloadThread(keep[0]);
         }
         setOutbox(list.filter((e) => !stopping.current.has(e.id)));
       })
       .catch(fail)
       .finally(() => (refreshing.current = false));
-  }, [fail]);
+  }, [fail, reloadThread]);
 
   useEffect(() => {
     if (auth === "in") refreshOutbox();
@@ -494,8 +533,9 @@ export function App() {
         .threads(viewQuery(forView))
         .then((page) => {
           if (viewRef.current !== forView) return;
-          const { threads, threadIdx, nextPageToken } = live.current;
+          const { threads, threadIdx, nextPageToken, inline } = live.current;
           const selected = threads[threadIdx]?.id;
+          const editing = inline?.threadId;
           const result = mergeRefresh(threads, nextPageToken, page);
           const idx = result.threads.findIndex((t) => t.id === selected);
           setThreads(result.threads);
@@ -509,16 +549,17 @@ export function App() {
             setDetails((prev) => {
               const next = { ...prev };
               for (const id of result.changed) {
-                if (id !== selected) delete next[id];
+                if (id !== selected && id !== editing) delete next[id];
               }
               return next;
             });
           }
-          if (selected && result.changed.includes(selected)) {
-            api
-              .thread(selected)
-              .then((d) => setDetails((prev) => ({ ...prev, [selected]: d })))
-              .catch(fail);
+          if (
+            selected &&
+            selected !== editing &&
+            result.changed.includes(selected)
+          ) {
+            reloadThread(selected);
           }
           if (manual) {
             const n = result.added;
@@ -536,7 +577,7 @@ export function App() {
         })
         .finally(() => (refreshingThreads.current = false));
     },
-    [fail],
+    [fail, reloadThread],
   );
 
   useEffect(() => {
@@ -835,7 +876,46 @@ export function App() {
     };
     const reply = (mode: ReplyMode) => {
       const { message, me } = live.current;
-      if (message) setCompose(replyInit(message, mode, me));
+      if (!message) return;
+      setInline({
+        init: replyInit(message, mode, me),
+        threadId: message.threadId,
+      });
+      setPane(1);
+    };
+    /** Opens the message, or a draft in the editor. */
+    const open = () => {
+      const { message, messages } = live.current;
+      if (!message) return;
+      if (!message.labelIds.includes("DRAFT")) {
+        setPane(1);
+        return;
+      }
+      setNotice("Opening draft…");
+      api
+        .openDraft(message.id)
+        .then(({ draftId, message: m, warning }) => {
+          if (live.current.composing || live.current.message !== message) {
+            return;
+          }
+          const original =
+            m.quote && messages.find((x) => x.id === m.quote!.messageId);
+          setInline({
+            init: {
+              ...m,
+              draftId,
+              ...(m.quote && original
+                ? { context: quoteContext(original, m.quote.mode) }
+                : {}),
+              ...(warning ? { warning } : {}),
+            },
+            threadId: message.threadId,
+            replaces: message.id,
+          });
+          setPane(1);
+          setNotice(undefined);
+        })
+        .catch(fail);
     };
 
     const toggleMessageTheme = () => {
@@ -846,7 +926,7 @@ export function App() {
       );
     };
 
-    const actions = { showImages, toggleTrust };
+    const actions = { showImages, toggleTrust, open };
     const sequencer = new KeySequencer({
       j: () => scroll(1),
       k: () => scroll(-1),
@@ -867,6 +947,7 @@ export function App() {
         else setChecked(new Set());
       },
       x: toggleChecked,
+      "<Enter>": open,
       c: () => setCompose({}),
       R: () => refreshThreads(true),
       r: () => reply("reply"),
@@ -896,6 +977,16 @@ export function App() {
     });
     return { sequencer, actions };
   }, [fail, applyLabels, markRead, pushUndo, undo, stopSend, refreshThreads]);
+
+  const onQueued = useCallback(
+    (entry: OutboxEntry, context?: string) => {
+      if (context) sendContexts.current.set(entry.id, context);
+      setNow(Date.now());
+      setOutbox((prev) => [...prev.filter((e) => e.id !== entry.id), entry]);
+      pushUndo({ kind: "send", id: entry.id });
+    },
+    [pushUndo],
+  );
 
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
@@ -980,7 +1071,10 @@ export function App() {
       <main className="panes">
         <section className={cls("pane", pane === 0 && "focused")} data-pane="0">
           {threads.map((t, i) => {
-            const expanded = i === threadIdx && messages.length > 1;
+            const draftRow =
+              inline?.threadId === t.id && !inline.replaces && i === threadIdx;
+            const expanded =
+              i === threadIdx && (messages.length > 1 || draftRow);
             return (
               <Fragment key={t.id}>
                 <div
@@ -992,6 +1086,7 @@ export function App() {
                     t.unread && "unread",
                   )}
                   onClick={() => {
+                    if (inline) return;
                     setThreadIdx(i);
                     setPane(0);
                   }}
@@ -1012,16 +1107,24 @@ export function App() {
                         key={m.id}
                         className={cls(
                           "msg-row",
-                          j === messageIdx && "selected",
+                          j === messageIdx && !draftRow && "selected",
+                          inline?.replaces === m.id && "editing",
                           m.labelIds.includes("UNREAD") && "unread",
                         )}
                         onClick={() => {
+                          if (inline) return;
                           setMessageIdx(j);
                           setPane(0);
                         }}
                       >
                         <div className="row-top">
-                          <span className="who">{displayName(m.from)}</span>
+                          <span className="who">
+                            {m.labelIds.includes("DRAFT") ? (
+                              <span className="draft">Draft</span>
+                            ) : (
+                              displayName(m.from)
+                            )}
+                          </span>
                           <span className="date">{formatDate(m.date)}</span>
                         </div>
                         <div className="snippet">
@@ -1029,6 +1132,16 @@ export function App() {
                         </div>
                       </div>
                     ))}
+                    {draftRow && (
+                      <div className="msg-row selected editing">
+                        <div className="row-top">
+                          <span className="who">
+                            <span className="draft">Draft</span>
+                          </span>
+                        </div>
+                        <div className="snippet">Editing</div>
+                      </div>
+                    )}
                   </div>
                 )}
               </Fragment>
@@ -1046,70 +1159,95 @@ export function App() {
           className={cls("pane", "message", pane === 1 && "focused")}
           data-pane="1"
         >
-          {message && (
-            <>
-              <div className="message-header">
-                <h2>{message.subject || "(no subject)"}</h2>
-                {threadLabels.length > 0 && (
-                  <div className="chips">
-                    {threadLabels.map((l) => (
-                      <span key={l.id} className="chip">
-                        {l.name}
-                      </span>
-                    ))}
+          {inline ? (
+            <Suspense>
+              <Compose
+                inline
+                init={inline.init}
+                contacts={contacts}
+                onAuthError={() => setAuth("out")}
+                onQueued={onQueued}
+                onClose={(n, messageId) => {
+                  setInline(undefined);
+                  setNotice(n);
+                  reloadThread(inline.threadId, messageId ?? inline.replaces);
+                }}
+              />
+            </Suspense>
+          ) : (
+            message && (
+              <>
+                <div className="message-header">
+                  <h2>{message.subject || "(no subject)"}</h2>
+                  {threadLabels.length > 0 && (
+                    <div className="chips">
+                      {threadLabels.map((l) => (
+                        <span key={l.id} className="chip">
+                          {l.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <dl>
+                    <dt>From</dt>
+                    <dd>{message.from}</dd>
+                    <dt>To</dt>
+                    <dd>{message.to}</dd>
+                    {message.cc && (
+                      <>
+                        <dt>Cc</dt>
+                        <dd>{message.cc}</dd>
+                      </>
+                    )}
+                    <dt>Date</dt>
+                    <dd>{formatFullDate(message.date)}</dd>
+                  </dl>
+                  {attachments.length > 0 && (
+                    <ul className="attachments">
+                      {attachments.map((a) => (
+                        <li key={a.attachmentId}>
+                          <a
+                            href={attachmentUrl(message.id, a)}
+                            download={a.filename || "attachment"}
+                            title={`Download ${a.filename || a.mimeType}`}
+                          >
+                            📎 {a.filename || a.mimeType}
+                            <span className="size">{formatSize(a.size)}</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                {message.labelIds.includes("DRAFT") && (
+                  <div className="images-banner">
+                    <span>This is a draft.</span>
+                    <button onClick={actions.open}>
+                      Edit <kbd>Enter</kbd>
+                    </button>
                   </div>
                 )}
-                <dl>
-                  <dt>From</dt>
-                  <dd>{message.from}</dd>
-                  <dt>To</dt>
-                  <dd>{message.to}</dd>
-                  {message.cc && (
-                    <>
-                      <dt>Cc</dt>
-                      <dd>{message.cc}</dd>
-                    </>
-                  )}
-                  <dt>Date</dt>
-                  <dd>{formatFullDate(message.date)}</dd>
-                </dl>
-                {attachments.length > 0 && (
-                  <ul className="attachments">
-                    {attachments.map((a) => (
-                      <li key={a.attachmentId}>
-                        <a
-                          href={attachmentUrl(message.id, a)}
-                          download={a.filename || "attachment"}
-                          title={`Download ${a.filename || a.mimeType}`}
-                        >
-                          📎 {a.filename || a.mimeType}
-                          <span className="size">{formatSize(a.size)}</span>
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
+                {prepared && prepared.remoteCount > 0 && !allowRemote && (
+                  <div className="images-banner">
+                    <span>Images in this message are hidden.</span>
+                    <button onClick={actions.showImages}>
+                      Show images <kbd>{"\\i"}</kbd>
+                    </button>
+                    <button onClick={actions.toggleTrust}>
+                      Always show from {sender} <kbd>{"\\I"}</kbd>
+                    </button>
+                  </div>
                 )}
-              </div>
-              {prepared && prepared.remoteCount > 0 && !allowRemote && (
-                <div className="images-banner">
-                  <span>Images in this message are hidden.</span>
-                  <button onClick={actions.showImages}>
-                    Show images <kbd>{"\\i"}</kbd>
-                  </button>
-                  <button onClick={actions.toggleTrust}>
-                    Always show from {sender} <kbd>{"\\I"}</kbd>
-                  </button>
-                </div>
-              )}
-              {prepared && (
-                <MessageFrame
-                  ref={frame}
-                  doc={prepared.doc}
-                  themed={themedMessages}
-                  onKeyDown={handleKey}
-                />
-              )}
-            </>
+                {prepared && (
+                  <MessageFrame
+                    ref={frame}
+                    doc={prepared.doc}
+                    themed={themedMessages}
+                    onKeyDown={handleKey}
+                  />
+                )}
+              </>
+            )
           )}
         </section>
       </main>
@@ -1229,15 +1367,7 @@ export function App() {
             init={compose}
             contacts={contacts}
             onAuthError={() => setAuth("out")}
-            onQueued={(entry, context) => {
-              if (context) sendContexts.current.set(entry.id, context);
-              setNow(Date.now());
-              setOutbox((prev) => [
-                ...prev.filter((e) => e.id !== entry.id),
-                entry,
-              ]);
-              pushUndo({ kind: "send", id: entry.id });
-            }}
+            onQueued={onQueued}
             onClose={(n) => {
               setCompose(undefined);
               setNotice(n);

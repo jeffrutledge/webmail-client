@@ -9,12 +9,17 @@ export type ComposeInit = Partial<OutgoingMessage> & {
   context?: string;
   /** The Gmail draft this message is already saved as. */
   draftId?: string;
+  /** Shown in the status line when it opens. */
+  warning?: string;
 };
 
 interface Props {
   init: ComposeInit;
   contacts: Contact[];
-  onClose: (notice?: string) => void;
+  /** In the message pane rather than a window over the page. */
+  inline?: boolean;
+  /** `messageId` is the Gmail message the draft was last saved as, if this page saved it. */
+  onClose: (notice?: string, messageId?: string) => void;
   /** The message was queued to send; `context` is `init.context`, for reopening it. */
   onQueued: (entry: OutboxEntry, context?: string) => void;
   onAuthError: () => void;
@@ -31,6 +36,7 @@ const isBlank = (m: OutgoingMessage) =>
 export function Compose({
   init,
   contacts,
+  inline,
   onClose,
   onQueued,
   onAuthError,
@@ -40,7 +46,7 @@ export function Compose({
   const [bcc, setBcc] = useState(init.bcc ?? "");
   const [subject, setSubject] = useState(init.subject ?? "");
   const [keepQuote, setKeepQuote] = useState(true);
-  const [status, setStatus] = useState<string>();
+  const [status, setStatus] = useState(init.warning);
   const [busy, setBusy] = useState(false);
 
   const fields = useRef({ to, cc, bcc, subject });
@@ -49,6 +55,7 @@ export function Compose({
   quote.current = keepQuote ? init.quote : undefined;
   const body = useRef(init.body ?? "");
   const draftId = useRef(init.draftId);
+  const messageId = useRef<string>(undefined);
   const version = useRef(0);
   const savedVersion = useRef(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -80,8 +87,15 @@ export function Compose({
         return;
       }
       setStatus("Saving…");
-      if (draftId.current) await api.updateDraft(draftId.current, m);
-      else draftId.current = (await api.createDraft(m)).id;
+      if (draftId.current) {
+        messageId.current = (
+          await api.updateDraft(draftId.current, m)
+        ).messageId;
+      } else {
+        const saved = await api.createDraft(m);
+        draftId.current = saved.id;
+        messageId.current = saved.messageId;
+      }
       savedVersion.current = v;
       setStatus("Draft saved");
     });
@@ -99,10 +113,10 @@ export function Compose({
     );
   };
 
-  const finish = (notice?: string) => {
+  const finish = (notice?: string, keep = true) => {
     done.current = true;
     clearTimeout(timer.current);
-    onClose(notice);
+    onClose(notice, keep ? messageId.current : undefined);
   };
 
   const send = async () => {
@@ -142,7 +156,7 @@ export function Compose({
     await queue.current;
     const id = draftId.current;
     if (id) await api.deleteDraft(id).catch(() => {});
-    finish(id ? "Draft discarded" : undefined);
+    finish(id ? "Draft discarded" : undefined, false);
   };
 
   const commands: EditorCommands = {
@@ -169,107 +183,110 @@ export function Compose({
       changed();
     };
 
-  return (
-    <div className="overlay compose-overlay">
-      <div
-        className="compose"
-        role="dialog"
-        aria-label="New message"
-        onKeyDownCapture={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            e.stopPropagation();
-            void send();
-          }
-        }}
-        onKeyDown={(e) => {
-          const inEditor = (e.target as Element).closest(".cm-editor");
-          if (e.key === "Escape" && !inEditor) {
-            e.preventDefault();
-            void close();
-          }
-        }}
-      >
-        <header className="compose-header">
-          <span>{subject.trim() || "New message"}</span>
-          <span className="compose-actions">
-            <button type="button" onClick={() => void discard()}>
-              Discard
-            </button>
-            <button type="button" onClick={() => void close()}>
-              Close
-            </button>
-          </span>
-        </header>
-        <AddressInput
-          label="To"
-          value={to}
-          onChange={field(setTo)}
-          contacts={contacts}
-          autoFocus={!init.to}
+  const panel = (
+    <div
+      className={inline ? "compose inline" : "compose"}
+      role={inline ? "region" : "dialog"}
+      aria-label={inline ? "Reply" : "New message"}
+      onKeyDownCapture={(e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          e.stopPropagation();
+          void send();
+        }
+      }}
+      onKeyDown={(e) => {
+        const inEditor = (e.target as Element).closest(".cm-editor");
+        if (e.key === "Escape" && !inEditor) {
+          e.preventDefault();
+          void close();
+        }
+      }}
+    >
+      <header className="compose-header">
+        <span>{subject.trim() || (inline ? "Draft" : "New message")}</span>
+        <span className="compose-actions">
+          <button type="button" onClick={() => void discard()}>
+            Discard
+          </button>
+          <button type="button" onClick={() => void close()}>
+            Close
+          </button>
+        </span>
+      </header>
+      <AddressInput
+        label="To"
+        value={to}
+        onChange={field(setTo)}
+        contacts={contacts}
+        autoFocus={!init.to}
+      />
+      <AddressInput
+        label="Cc"
+        value={cc}
+        onChange={field(setCc)}
+        contacts={contacts}
+      />
+      <AddressInput
+        label="Bcc"
+        value={bcc}
+        onChange={field(setBcc)}
+        contacts={contacts}
+      />
+      <label className="compose-field">
+        <span>Subject</span>
+        <input
+          value={subject}
+          onChange={(e) => field(setSubject)(e.target.value)}
         />
-        <AddressInput
-          label="Cc"
-          value={cc}
-          onChange={field(setCc)}
-          contacts={contacts}
-        />
-        <AddressInput
-          label="Bcc"
-          value={bcc}
-          onChange={field(setBcc)}
-          contacts={contacts}
-        />
-        <label className="compose-field">
-          <span>Subject</span>
-          <input
-            value={subject}
-            onChange={(e) => field(setSubject)(e.target.value)}
-          />
-        </label>
-        {init.quote && keepQuote && (
-          <div className="compose-quote">
-            <span>{init.context ?? "Quoting the original message"}</span>
-            <button
-              type="button"
-              onClick={() => {
-                setKeepQuote(false);
-                quote.current = undefined;
-                changed();
-              }}
-            >
-              Remove
-            </button>
-          </div>
-        )}
-        <Editor
-          initialDoc={body.current}
-          onChange={(doc) => {
-            body.current = doc;
-            changed();
-          }}
-          commands={commands}
-          markdown
-          placeholder="Write in Markdown. :w saves, :q closes, Ctrl-Enter sends"
-          autoFocus={!!init.to}
-          startInInsertMode={!!init.to}
-        />
-        <footer className="compose-footer">
+      </label>
+      {init.quote && keepQuote && (
+        <div className="compose-quote">
+          <span>{init.context ?? "Quoting the original message"}</span>
           <button
             type="button"
-            className="send"
-            disabled={busy}
-            onClick={() => void send()}
+            onClick={() => {
+              setKeepQuote(false);
+              quote.current = undefined;
+              changed();
+            }}
           >
-            Send <kbd>Ctrl-Enter</kbd>
+            Remove
           </button>
-          <span className="compose-status">{status}</span>
-          <span className="hint">
-            <kbd>:w</kbd> save · <kbd>:q</kbd>/<kbd>ZZ</kbd> close ·{" "}
-            <kbd>:q!</kbd> discard
-          </span>
-        </footer>
-      </div>
+        </div>
+      )}
+      <Editor
+        initialDoc={body.current}
+        onChange={(doc) => {
+          body.current = doc;
+          changed();
+        }}
+        commands={commands}
+        markdown
+        placeholder="Write in Markdown. :w saves, :q closes, Ctrl-Enter sends"
+        autoFocus={!!init.to}
+        startInInsertMode={!!init.to && !init.body}
+      />
+      <footer className="compose-footer">
+        <button
+          type="button"
+          className="send"
+          disabled={busy}
+          onClick={() => void send()}
+        >
+          Send <kbd>Ctrl-Enter</kbd>
+        </button>
+        <span className="compose-status">{status}</span>
+        <span className="hint">
+          <kbd>:w</kbd> save · <kbd>:q</kbd>/<kbd>ZZ</kbd> close ·{" "}
+          <kbd>:q!</kbd> discard
+        </span>
+      </footer>
     </div>
+  );
+  return inline ? (
+    panel
+  ) : (
+    <div className="overlay compose-overlay">{panel}</div>
   );
 }
