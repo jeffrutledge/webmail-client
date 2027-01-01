@@ -34,6 +34,7 @@ services.webmail-client = {
 | `clientSecretFile`   | `GOOGLE_CLIENT_SECRET_FILE` | as above                                                                                       |
 | `trustedSendersFile` | `TRUSTED_SENDERS_FILE`      | string, not a Nix path, so it stays writable                                                   |
 | `themeFile`          | `THEME_FILE`                | see [`theme-example.css`](theme-example.css)                                                   |
+| `desktopEntry`       |                             | Default `true`. A "Webmail" launcher entry and `webmail-client-open` (see below)               |
 
 State (the refresh token and sessions) is kept in `~/.local/state/webmail-client`
 (`DATA_DIR`, mode 0700). After the first switch, open `http://localhost:<port>`
@@ -42,6 +43,11 @@ and sign in once; the token refreshes itself from then on. Logs:
 
 If both the service and `npm run dev` use port 8787 they clash, so give the
 service another port.
+
+Open the app from your application launcher (e.g. rofi's drun): the "Webmail"
+entry runs `webmail-client-open`, which starts the service if it isn't running,
+waits for it, and opens `http://localhost:<port>` in your default browser
+(`xdg-open`). `webmail-client-open` also works from a terminal.
 
 ## Optional hardening
 

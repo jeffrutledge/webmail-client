@@ -15,6 +15,23 @@ let
       default = null;
       inherit description;
     };
+  url = "http://localhost:${toString cfg.port}";
+  launcher = pkgs.writeShellApplication {
+    name = "webmail-client-open";
+    runtimeInputs = [
+      pkgs.curl
+      pkgs.xdg-utils
+    ];
+    text = ''
+      # The service may have stopped (e.g. after a failure), so start it first.
+      systemctl --user start webmail-client.service || true
+      for _ in $(seq 50); do
+        curl --silent --fail --max-time 1 --output /dev/null "${url}/" && break
+        sleep 0.2
+      done
+      exec xdg-open "${url}/"
+    '';
+  };
 in
 {
   options.services.webmail-client = {
@@ -40,9 +57,35 @@ in
       checkout. A string, not a Nix path, so it stays writable. `~` is expanded.
     '';
     themeFile = optionalFile "CSS file overriding the app's colors (see docs/theme-example.css). `~` is expanded.";
+    desktopEntry = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Install `webmail-client-open`, which starts the service if needed and
+        opens the app in the default browser, and a "Webmail" desktop entry
+        for it (for application launchers such as rofi's drun).
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
+    home.packages = lib.optional cfg.desktopEntry launcher;
+
+    xdg.desktopEntries = lib.mkIf cfg.desktopEntry {
+      webmail-client = {
+        name = "Webmail";
+        genericName = "Email client";
+        comment = "Gmail with vim-style navigation";
+        exec = lib.getExe launcher;
+        icon = "internet-mail";
+        terminal = false;
+        categories = [
+          "Network"
+          "Email"
+        ];
+      };
+    };
+
     systemd.user.services.webmail-client = {
       Unit = {
         Description = "webmail-client Gmail web client";

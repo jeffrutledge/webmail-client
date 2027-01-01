@@ -110,7 +110,7 @@ services.webmail-client = {
 };
 ```
 
-Switch, open `http://localhost:8788` and sign in once. See [docs/nixos-service.md](docs/nixos-service.md) for every option.
+Switch, pick **Webmail** in your application launcher (or run `webmail-client-open`, or open `http://localhost:8788`) and sign in once. See [docs/nixos-service.md](docs/nixos-service.md) for every option.
 
 ### 2b. Run it from source
 
