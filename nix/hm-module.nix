@@ -16,6 +16,14 @@ let
       inherit description;
     };
   url = "http://localhost:${toString cfg.port}";
+  browserCommand =
+    let
+      last = lib.last cfg.browser;
+    in
+    if cfg.browser != [ ] && lib.hasSuffix "=" last then
+      lib.init cfg.browser ++ [ "${last}${url}/" ]
+    else
+      cfg.browser ++ [ "${url}/" ];
   launcher = pkgs.writeShellApplication {
     name = "webmail-client-open";
     runtimeInputs = [
@@ -29,7 +37,7 @@ let
         curl --silent --fail --max-time 1 --output /dev/null "${url}/" && break
         sleep 0.2
       done
-      exec ${lib.escapeShellArgs cfg.browser} "${url}/"
+      exec ${lib.escapeShellArgs browserCommand}
     '';
   };
 in
@@ -65,9 +73,10 @@ in
         "--new-window"
       ];
       description = ''
-        Command `webmail-client-open` opens the app with; the URL is appended. The
-        default uses the default browser, which usually opens a tab in its
-        last window.
+        Command `webmail-client-open` opens the app with; the URL is appended,
+        or joined to the last argument if it ends in `=` (e.g.
+        `[ "chromium" "--app=" ]`). The default uses the default browser,
+        which usually opens a tab in its last window.
       '';
     };
     desktopEntry = mkOption {
