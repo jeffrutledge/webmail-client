@@ -298,6 +298,7 @@ export function Compose({
         <span>Subject</span>
         <input
           value={subject}
+          spellCheck
           onChange={(e) => field(setSubject)(e.target.value)}
         />
       </label>
@@ -349,6 +350,7 @@ export function Compose({
         }}
         commands={commands}
         markdown
+        spellcheck
         placeholder="Write in Markdown. :w saves, :q closes, Ctrl-Enter sends"
         autoFocus={!!init.to}
         startInInsertMode={!!init.to && !init.body}

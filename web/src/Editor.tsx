@@ -99,6 +99,8 @@ interface Props {
   startInInsertMode?: boolean;
   cursorAtEnd?: boolean;
   markdown?: boolean;
+  /** The browser's spell checker. */
+  spellcheck?: boolean;
   placeholder?: string;
   extensions?: Extension[];
   /** Esc pressed while vim is already in normal mode. */
@@ -118,6 +120,7 @@ export function Editor({
   startInInsertMode,
   cursorAtEnd,
   markdown: useMarkdown,
+  spellcheck,
   placeholder: placeholderText,
   extensions = [],
   onNormalEscape,
@@ -162,6 +165,9 @@ export function Editor({
               ]
             : []),
           EditorView.lineWrapping,
+          EditorView.contentAttributes.of({
+            spellcheck: spellcheck ? "true" : "false",
+          }),
           ...(placeholderText ? [placeholder(placeholderText)] : []),
           theme,
           EditorView.updateListener.of((u) => {

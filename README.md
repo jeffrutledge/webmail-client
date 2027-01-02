@@ -72,7 +72,7 @@ The list on the left holds your conversations; the selected one opens up to show
 | `\t`                | Theme colors in messages on / off                                  |
 | `?`                 | Help                                                               |
 
-`Ctrl-w` only reaches the app in a Chromium app window (`chromium --app=http://localhost:8787`, or the launcher's `browser = [ "chromium" "--app=" ]`, see [running as a service](docs/nixos-service.md)). In an ordinary tab, in Chromium or Firefox, the browser closes the tab instead. In vim insert mode `Ctrl-w` deletes the word before the cursor.
+`Ctrl-w` only reaches the app in a Chromium app window (`chromium --app=http://localhost:8787`, or the launcher's `browser = [ "chromium" "--app=" ]`, see [running as a service](docs/nixos-service.md)). In an ordinary tab, in Chromium or Firefox, the browser closes the tab instead. In vim insert mode `Ctrl-w` deletes the word before the cursor. The body and subject are spell checked by the browser: misspellings are underlined, and right-click offers corrections.
 
 In the compose and label editors you are in vim. `:w` saves, `:q` / `ZZ` close and `:q!` discards. `Ctrl-Enter` sends. In compose, `\a` (or `:attach`) attaches files; you can also drop them on the window.
 
