@@ -1,4 +1,9 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  deleteGroupBackward,
+  history,
+  historyKeymap,
+} from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
@@ -145,7 +150,11 @@ export function Editor({
           vim(),
           history(),
           drawSelection(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          keymap.of([
+            { key: "Ctrl-w", run: deleteGroupBackward },
+            ...defaultKeymap,
+            ...historyKeymap,
+          ]),
           ...(useMarkdown
             ? [
                 markdown({ addKeymap: false }),

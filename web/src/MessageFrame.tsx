@@ -20,13 +20,22 @@ interface Props {
   /** Recolor the message with the app theme. */
   themed: boolean;
   onKeyDown: (e: KeyboardEvent) => void;
+  onMouseDown?: () => void;
   ref?: Ref<MessageFrameHandle>;
 }
 
-export function MessageFrame({ doc, themed, onKeyDown, ref }: Props) {
+export function MessageFrame({
+  doc,
+  themed,
+  onKeyDown,
+  onMouseDown,
+  ref,
+}: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const keyHandler = useRef(onKeyDown);
   keyHandler.current = onKeyDown;
+  const mouseHandler = useRef(onMouseDown);
+  mouseHandler.current = onMouseDown;
 
   useImperativeHandle(ref, () => ({
     scrollBy: (dy) => frame.current?.contentWindow?.scrollBy({ top: dy }),
@@ -67,6 +76,9 @@ export function MessageFrame({ doc, themed, onKeyDown, ref }: Props) {
     const onLoad = () => {
       el.contentDocument?.addEventListener("keydown", (e) =>
         keyHandler.current(e),
+      );
+      el.contentDocument?.addEventListener("mousedown", () =>
+        mouseHandler.current?.(),
       );
       applyTheme();
     };

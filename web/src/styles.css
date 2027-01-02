@@ -294,6 +294,33 @@ body {
   color: var(--muted);
 }
 
+.message-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pane.message.split {
+  border-top: none;
+}
+
+.pane.message.split > .message-view {
+  border-top: 2px solid transparent;
+}
+
+.compose-window {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 2px solid var(--border);
+}
+
+.pane.message.split > .focused {
+  border-top-color: var(--accent);
+}
+
 .message-frame {
   flex: 1;
   width: 100%;

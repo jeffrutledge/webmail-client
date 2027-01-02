@@ -32,6 +32,7 @@ import { mergeRefresh } from "./refresh.ts";
 import { quoteContext, replyInit, type ReplyMode } from "./reply.ts";
 import { MessageFrame, type MessageFrameHandle } from "./MessageFrame.tsx";
 import { applyDelta, labelDelta, restoreThread } from "./undo.ts";
+import { moveWindow, type Pane, type WindowLayout } from "./windows.ts";
 import type {
   Contact,
   Label,
@@ -82,8 +83,6 @@ type UndoEntry = LabelUndo | { kind: "send"; id: string };
 
 const UNDO_DEPTH = 50;
 
-/** 0: conversations, with the selected one's messages under it; 1: the message. */
-type Pane = 0 | 1;
 type View =
   | { kind: "label"; labelId: string }
   | { kind: "search"; q: string }
@@ -111,6 +110,8 @@ const HELP: [string, string][] = [
   ],
   ["J / K", "Next / previous message"],
   ["h / l", "Focus the list / the message"],
+  ["Ctrl-w h/j/k/l", "Move between the list, the message and the reply"],
+  ["Ctrl-w w / W", "Next / previous window"],
   ["gg / G", "First / last conversation"],
   ["c", "Compose"],
   ["R", "Refresh (also every minute and when the tab regains focus)"],
@@ -176,6 +177,9 @@ export function App() {
   const [details, setDetails] = useState<Record<string, ThreadDetail>>({});
   const [messageIdx, setMessageIdx] = useState(0);
   const [pane, setPane] = useState<Pane>(0);
+  const lastRight = useRef<1 | 2>(1);
+  const composeWindow = useRef<HTMLDivElement>(null);
+  const composeFocus = useRef<HTMLElement>(undefined);
   const [help, setHelp] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [shownImages, setShownImages] = useState<Set<string>>(new Set());
@@ -268,6 +272,8 @@ export function App() {
   const detail = selectedId ? details[selectedId] : undefined;
   const messages = detail?.messages ?? [];
   const message = messages[messageIdx];
+  /** With a reply open, the message shown above it; hidden if it's the draft being edited. */
+  const showMessage = !!message && message.id !== inline?.replaces;
   const sender = message ? emailAddress(message.from) : "";
   const senderTrusted = trustedSenders.has(sender);
   const allowRemote =
@@ -365,6 +371,7 @@ export function App() {
     help: false,
     outbox: [] as OutboxEntry[],
     inline: undefined as InlineCompose | undefined,
+    showMessage: false,
     composing: false,
     modal: false,
   });
@@ -387,12 +394,12 @@ export function App() {
     help,
     outbox,
     inline,
+    showMessage,
     composing: compose !== undefined || inline !== undefined,
     modal:
       labelPicker ||
       search !== undefined ||
       compose !== undefined ||
-      inline !== undefined ||
       labelEdit !== undefined,
   };
   const pickable = useMemo(() => pickableLabels(labels), [labels]);
@@ -777,7 +784,21 @@ export function App() {
         },
       );
     };
-    const right = () => setPane(1);
+    const layout = (): WindowLayout => ({
+      message: live.current.showMessage,
+      compose: live.current.inline !== undefined,
+      lastRight: lastRight.current,
+    });
+    const right = () => {
+      if (live.current.pane !== 0) return;
+      const next = moveWindow(0, "l", layout());
+      if (next !== undefined) setPane(next);
+    };
+    const composeElsewhere = () => {
+      if (!live.current.inline) return false;
+      setNotice("Close the open reply first");
+      return true;
+    };
     /** The selected threads, or else the one under the cursor. */
     const targets = () => {
       const { threads, threadIdx, checked } = live.current;
@@ -875,13 +896,17 @@ export function App() {
       if (unread && list.length > 0) setPane(0);
     };
     const reply = (mode: ReplyMode) => {
-      const { message, me } = live.current;
+      const { message, me, inline } = live.current;
+      if (inline) {
+        setPane(2);
+        return;
+      }
       if (!message) return;
       setInline({
         init: replyInit(message, mode, me),
         threadId: message.threadId,
       });
-      setPane(1);
+      setPane(2);
     };
     /** Opens the message, or a draft in the editor. */
     const open = () => {
@@ -891,6 +916,11 @@ export function App() {
         setPane(1);
         return;
       }
+      if (live.current.inline?.replaces === message.id) {
+        setPane(2);
+        return;
+      }
+      if (composeElsewhere()) return;
       setNotice("Opening draft…");
       api
         .openDraft(message.id)
@@ -912,7 +942,8 @@ export function App() {
             threadId: message.threadId,
             replaces: message.id,
           });
-          setPane(1);
+          if (original) setMessageIdx(messages.indexOf(original));
+          setPane(2);
           setNotice(undefined);
         })
         .catch(fail);
@@ -948,7 +979,9 @@ export function App() {
       },
       x: toggleChecked,
       "<Enter>": open,
-      c: () => setCompose({}),
+      c: () => {
+        if (!composeElsewhere()) setCompose({});
+      },
       R: () => refreshThreads(true),
       r: () => reply("reply"),
       a: () => reply("replyAll"),
@@ -991,8 +1024,10 @@ export function App() {
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
       const target = e.target as Element | null;
-      if (live.current.modal) return;
-      if (target?.closest?.("input, textarea, [contenteditable]")) return;
+      if (live.current.modal || live.current.pane === 2) return;
+      if (target?.closest?.("input, textarea, [contenteditable], .compose")) {
+        return;
+      }
       const key = eventToKey(e);
       if (key && sequencer.feed(key)) e.preventDefault();
     },
@@ -1003,6 +1038,72 @@ export function App() {
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [handleKey]);
+
+  const windowPending = useRef(false);
+  const windowTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** `Ctrl-w` window commands, ahead of the editor. Returns true if it took the key. */
+  const windowKey = useCallback((e: KeyboardEvent): boolean => {
+    const key = eventToKey(e);
+    if (!key) return false;
+    if (windowPending.current) {
+      windowPending.current = false;
+      clearTimeout(windowTimer.current);
+      e.preventDefault();
+      e.stopPropagation();
+      const { pane, inline, showMessage } = live.current;
+      const next = moveWindow(pane, key.replace(/^C-/, ""), {
+        message: showMessage,
+        compose: inline !== undefined,
+        lastRight: lastRight.current,
+      });
+      if (next !== undefined) setPane(next);
+      return true;
+    }
+    if (key !== "C-w") return false;
+    const scroller = (e.target as Element | null)?.closest?.(".cm-scroller");
+    if (scroller && !scroller.classList.contains("cm-vimMode")) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    if (live.current.modal) return true;
+    windowPending.current = true;
+    windowTimer.current = setTimeout(() => {
+      windowPending.current = false;
+    }, 1000);
+    return true;
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("keydown", windowKey, true);
+    return () => window.removeEventListener("keydown", windowKey, true);
+  }, [windowKey]);
+
+  const frameKey = useCallback(
+    (e: KeyboardEvent) => {
+      if (!windowKey(e)) handleKey(e);
+    },
+    [windowKey, handleKey],
+  );
+
+  useEffect(() => {
+    if (pane === 2 && !inline) setPane(1);
+    else if (pane === 1 && inline && !showMessage) setPane(2);
+  }, [pane, inline, showMessage]);
+
+  useEffect(() => {
+    if (pane !== 0) lastRight.current = pane;
+    const win = composeWindow.current;
+    const active = document.activeElement;
+    const inCompose = !!win && !!active && win.contains(active);
+    if (pane === 2 && win && !inCompose) {
+      const last = composeFocus.current;
+      (last && win.contains(last)
+        ? last
+        : win.querySelector<HTMLElement>(".cm-content")
+      )?.focus();
+    } else if (pane !== 2 && inCompose && active instanceof HTMLElement) {
+      active.blur();
+    }
+  }, [pane, inline]);
 
   if (auth === "loading") {
     return <div className="center">{error ?? "Loading…"}</div>;
@@ -1086,7 +1187,6 @@ export function App() {
                     t.unread && "unread",
                   )}
                   onClick={() => {
-                    if (inline) return;
                     setThreadIdx(i);
                     setPane(0);
                   }}
@@ -1107,12 +1207,17 @@ export function App() {
                         key={m.id}
                         className={cls(
                           "msg-row",
-                          j === messageIdx && !draftRow && "selected",
+                          (inline?.replaces === m.id
+                            ? pane === 2
+                            : j === messageIdx && pane !== 2) && "selected",
                           inline?.replaces === m.id && "editing",
                           m.labelIds.includes("UNREAD") && "unread",
                         )}
                         onClick={() => {
-                          if (inline) return;
+                          if (inline?.replaces === m.id) {
+                            setPane(2);
+                            return;
+                          }
                           setMessageIdx(j);
                           setPane(0);
                         }}
@@ -1133,7 +1238,14 @@ export function App() {
                       </div>
                     ))}
                     {draftRow && (
-                      <div className="msg-row selected editing">
+                      <div
+                        className={cls(
+                          "msg-row",
+                          "editing",
+                          pane === 2 && "selected",
+                        )}
+                        onClick={() => setPane(2)}
+                      >
                         <div className="row-top">
                           <span className="who">
                             <span className="draft">Draft</span>
@@ -1156,98 +1268,114 @@ export function App() {
         </section>
 
         <section
-          className={cls("pane", "message", pane === 1 && "focused")}
+          className={cls(
+            "pane",
+            "message",
+            inline ? "split" : pane === 1 && "focused",
+          )}
           data-pane="1"
         >
-          {inline ? (
-            <Suspense>
-              <Compose
-                inline
-                init={inline.init}
-                contacts={contacts}
-                onAuthError={() => setAuth("out")}
-                onQueued={onQueued}
-                onClose={(n, messageId) => {
-                  setInline(undefined);
-                  setNotice(n);
-                  reloadThread(inline.threadId, messageId ?? inline.replaces);
-                }}
-              />
-            </Suspense>
-          ) : (
-            message && (
-              <>
-                <div className="message-header">
-                  <h2>{message.subject || "(no subject)"}</h2>
-                  {threadLabels.length > 0 && (
-                    <div className="chips">
-                      {threadLabels.map((l) => (
-                        <span key={l.id} className="chip">
-                          {l.name}
-                        </span>
-                      ))}
-                    </div>
+          {showMessage && message && (
+            <div
+              className={cls("message-view", inline && pane === 1 && "focused")}
+              onMouseDown={() => setPane(1)}
+            >
+              <div className="message-header">
+                <h2>{message.subject || "(no subject)"}</h2>
+                {threadLabels.length > 0 && (
+                  <div className="chips">
+                    {threadLabels.map((l) => (
+                      <span key={l.id} className="chip">
+                        {l.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <dl>
+                  <dt>From</dt>
+                  <dd>{message.from}</dd>
+                  <dt>To</dt>
+                  <dd>{message.to}</dd>
+                  {message.cc && (
+                    <>
+                      <dt>Cc</dt>
+                      <dd>{message.cc}</dd>
+                    </>
                   )}
-                  <dl>
-                    <dt>From</dt>
-                    <dd>{message.from}</dd>
-                    <dt>To</dt>
-                    <dd>{message.to}</dd>
-                    {message.cc && (
-                      <>
-                        <dt>Cc</dt>
-                        <dd>{message.cc}</dd>
-                      </>
-                    )}
-                    <dt>Date</dt>
-                    <dd>{formatFullDate(message.date)}</dd>
-                  </dl>
-                  {attachments.length > 0 && (
-                    <ul className="attachments">
-                      {attachments.map((a) => (
-                        <li key={a.attachmentId}>
-                          <a
-                            href={attachmentUrl(message.id, a)}
-                            download={a.filename || "attachment"}
-                            title={`Download ${a.filename || a.mimeType}`}
-                          >
-                            📎 {a.filename || a.mimeType}
-                            <span className="size">{formatSize(a.size)}</span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <dt>Date</dt>
+                  <dd>{formatFullDate(message.date)}</dd>
+                </dl>
+                {attachments.length > 0 && (
+                  <ul className="attachments">
+                    {attachments.map((a) => (
+                      <li key={a.attachmentId}>
+                        <a
+                          href={attachmentUrl(message.id, a)}
+                          download={a.filename || "attachment"}
+                          title={`Download ${a.filename || a.mimeType}`}
+                        >
+                          📎 {a.filename || a.mimeType}
+                          <span className="size">{formatSize(a.size)}</span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {message.labelIds.includes("DRAFT") && (
+                <div className="images-banner">
+                  <span>This is a draft.</span>
+                  <button onClick={actions.open}>
+                    Edit <kbd>Enter</kbd>
+                  </button>
                 </div>
-                {message.labelIds.includes("DRAFT") && (
-                  <div className="images-banner">
-                    <span>This is a draft.</span>
-                    <button onClick={actions.open}>
-                      Edit <kbd>Enter</kbd>
-                    </button>
-                  </div>
-                )}
-                {prepared && prepared.remoteCount > 0 && !allowRemote && (
-                  <div className="images-banner">
-                    <span>Images in this message are hidden.</span>
-                    <button onClick={actions.showImages}>
-                      Show images <kbd>{"\\i"}</kbd>
-                    </button>
-                    <button onClick={actions.toggleTrust}>
-                      Always show from {sender} <kbd>{"\\I"}</kbd>
-                    </button>
-                  </div>
-                )}
-                {prepared && (
-                  <MessageFrame
-                    ref={frame}
-                    doc={prepared.doc}
-                    themed={themedMessages}
-                    onKeyDown={handleKey}
-                  />
-                )}
-              </>
-            )
+              )}
+              {prepared && prepared.remoteCount > 0 && !allowRemote && (
+                <div className="images-banner">
+                  <span>Images in this message are hidden.</span>
+                  <button onClick={actions.showImages}>
+                    Show images <kbd>{"\\i"}</kbd>
+                  </button>
+                  <button onClick={actions.toggleTrust}>
+                    Always show from {sender} <kbd>{"\\I"}</kbd>
+                  </button>
+                </div>
+              )}
+              {prepared && (
+                <MessageFrame
+                  ref={frame}
+                  doc={prepared.doc}
+                  themed={themedMessages}
+                  onKeyDown={frameKey}
+                  onMouseDown={() => setPane(1)}
+                />
+              )}
+            </div>
+          )}
+          {inline && (
+            <div
+              ref={composeWindow}
+              className={cls("compose-window", pane === 2 && "focused")}
+              onFocusCapture={(e) => {
+                composeFocus.current = e.target;
+                setPane(2);
+              }}
+            >
+              <Suspense>
+                <Compose
+                  inline
+                  init={inline.init}
+                  contacts={contacts}
+                  onAuthError={() => setAuth("out")}
+                  onQueued={onQueued}
+                  onClose={(n, messageId) => {
+                    setInline(undefined);
+                    setNotice(n);
+                    reloadThread(inline.threadId, messageId ?? inline.replaces);
+                  }}
+                />
+              </Suspense>
+            </div>
           )}
         </section>
       </main>

@@ -50,6 +50,10 @@ entry runs `webmail-client-open`, which starts the service if it isn't running,
 waits for it, and opens `http://localhost:<port>` with `browser`: by default
 `xdg-open`, your default browser. To get a window of its own instead of a tab
 in the browser's last window, set `browser = [ "firefox" "--new-window" ];`.
+`browser = [ "chromium" "--app=" ];` opens an app window (the URL is joined to
+an argument ending in `=`). That is the only way to use `Ctrl-w` to move between
+the list, the message and a reply: browsers keep `Ctrl-w` for closing the tab,
+except in Chromium app windows.
 `webmail-client-open` also works from a terminal.
 
 ## Optional hardening
