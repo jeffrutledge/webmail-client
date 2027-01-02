@@ -29,7 +29,7 @@ let
         curl --silent --fail --max-time 1 --output /dev/null "${url}/" && break
         sleep 0.2
       done
-      exec xdg-open "${url}/"
+      exec ${lib.escapeShellArgs cfg.browser} "${url}/"
     '';
   };
 in
@@ -57,6 +57,19 @@ in
       checkout. A string, not a Nix path, so it stays writable. `~` is expanded.
     '';
     themeFile = optionalFile "CSS file overriding the app's colors (see docs/theme-example.css). `~` is expanded.";
+    browser = mkOption {
+      type = types.listOf types.str;
+      default = [ "xdg-open" ];
+      example = [
+        "firefox"
+        "--new-window"
+      ];
+      description = ''
+        Command `webmail-client-open` opens the app with; the URL is appended. The
+        default uses the default browser, which usually opens a tab in its
+        last window.
+      '';
+    };
     desktopEntry = mkOption {
       type = types.bool;
       default = true;

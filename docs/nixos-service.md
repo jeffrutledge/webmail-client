@@ -35,6 +35,7 @@ services.webmail-client = {
 | `trustedSendersFile` | `TRUSTED_SENDERS_FILE`      | string, not a Nix path, so it stays writable                                                   |
 | `themeFile`          | `THEME_FILE`                | see [`theme-example.css`](theme-example.css)                                                   |
 | `desktopEntry`       |                             | Default `true`. A "Webmail" launcher entry and `webmail-client-open` (see below)               |
+| `browser`            |                             | Default `[ "xdg-open" ]`. What `webmail-client-open` opens the app with (see below)            |
 
 State (the refresh token and sessions) is kept in `~/.local/state/webmail-client`
 (`DATA_DIR`, mode 0700). After the first switch, open `http://localhost:<port>`
@@ -46,8 +47,10 @@ service another port.
 
 Open the app from your application launcher (e.g. rofi's drun): the "Webmail"
 entry runs `webmail-client-open`, which starts the service if it isn't running,
-waits for it, and opens `http://localhost:<port>` in your default browser
-(`xdg-open`). `webmail-client-open` also works from a terminal.
+waits for it, and opens `http://localhost:<port>` with `browser`: by default
+`xdg-open`, your default browser. To get a window of its own instead of a tab
+in the browser's last window, set `browser = [ "firefox" "--new-window" ];`.
+`webmail-client-open` also works from a terminal.
 
 ## Optional hardening
 
